@@ -52,6 +52,7 @@
   --fire-7d: #22d3ee;
   --fire-15d: #38bdf8;
   --fire-30d: #a78bfa;
+  --fire-90d: #f472b6;
   --anomaly-lower: #3a83a8;
   --anomaly-below: #8ac0d1;
   --anomaly-equal: #a7b3a5;
@@ -107,9 +108,7 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .sidebar-body { padding: 31px 28px 20px; overflow-y: auto; flex: 1; scrollbar-color: var(--bg-hover) var(--bg-secondary); scrollbar-width: thin; }
 .eyebrow { display: flex; align-items: center; gap: 9px; color: var(--text-secondary); font-size: 10px; letter-spacing: .17em; font-weight: 700; }
 .eyebrow-line { width: 25px; height: 2px; background: var(--brand-interactive); }
-h1 { font: 500 37px/1.05 var(--display); letter-spacing: -.035em; margin: 19px 0 13px; }
-h1 span { color: var(--text-secondary); }
-.intro { color: var(--text-secondary); line-height: 1.55; font-size: 13px; margin: 0 0 27px; max-width: 300px; }
+.intro { color: var(--text-secondary); line-height: 1.55; font-size: 13px; margin: 18px 0 27px; max-width: 300px; }
 .control-section { border-top: 1px solid var(--border-default); padding: 21px 0; }
 .section-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 15px; }
 .section-title h2, .section-title span, .method-title { font-size: 10px; letter-spacing: .12em; font-weight: 700; margin: 0; }
@@ -126,6 +125,8 @@ h1 span { color: var(--text-secondary); }
 .periods button.active:hover { background: var(--button-primary); border-color: var(--button-primary); }
 .periods button:active { background: var(--button-pressed); }
 .periods button:disabled { color: var(--text-disabled); cursor: not-allowed; }
+.band-toggle { margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; }
+.band-toggle[aria-pressed="true"] { border-color: var(--brand-interactive); background: var(--button-pressed); }
 .period-summary { display: flex; justify-content: space-between; gap: 12px; margin-top: 17px; align-items: center; }
 .period-summary span, .hex-id { font-size: 9px; letter-spacing: .12em; color: var(--text-secondary); font-weight: 700; }
 .period-summary strong { font: 600 13px var(--display); text-align: right; }
@@ -147,6 +148,7 @@ h1 span { color: var(--text-secondary); }
 .age-7d { background: var(--fire-7d); }
 .age-15d { background: var(--fire-15d); }
 .age-30d { background: var(--fire-30d); }
+.age-90d { background: var(--fire-90d); }
 .territory-breadcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; color: var(--text-secondary); font-size: 12px; scrollbar-width: thin; }
 .territory-breadcrumb[hidden] { display: none; }
 .territory-breadcrumb button { flex: none; border: 0; background: none; color: var(--text-primary); padding: 8px 4px; cursor: pointer; text-decoration: underline; white-space: nowrap; }
@@ -225,7 +227,6 @@ h1 span { color: var(--text-secondary); }
   .leaflet-top.leaflet-left { top: 95px; left: 5px; }
   .map-hint { bottom: 22px; font-size: 11px; white-space: normal; }
   .sidebar-footer { padding: 15px 20px; }
-  h1 { font-size: 32px; }
   .intro { max-width: none; }
 }
 @media (prefers-reduced-motion: reduce) {

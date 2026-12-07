@@ -60,17 +60,21 @@
               <button type="button" data-fire-window="7d" aria-pressed="true" class="active">7d</button>
               <button type="button" data-fire-window="15d" aria-pressed="false">15d</button>
               <button type="button" data-fire-window="30d" aria-pressed="false">30d</button>
+              <button type="button" data-fire-window="90d" aria-pressed="false">90d</button>
             </div>
+            <button type="button" id="fires-band-only" class="band-toggle" aria-pressed="false">Exibir somente esta faixa</button>
+            <p class="subtle">Clique para ver o período acumulado; Ctrl + clique isola a faixa de idade.</p>
+            <p class="subtle">A janela de 90 dias pode consumir mais dados e memória.</p>
             <p id="fires-status" class="status-message" role="status" aria-live="polite">Carregando focos…</p>
-            <p class="subtle">Fontes: arquivos diários e de 10 minutos do INPE, conciliados por sensor, horário e coordenadas exatos. Dados provisórios: registros podem chegar com atraso ou ser revisados. A ausência de focos não comprova ausência de fogo.</p>
+            <p class="subtle">Fontes: arquivos mensais e diários do INPE; registros de 10 minutos são conciliados com os diários por sensor, horário e coordenadas exatos. Dados provisórios: registros podem chegar com atraso ou ser revisados. A ausência de focos não comprova ausência de fogo.</p>
           </section>
           <section class="control-section" aria-labelledby="fire-legend-heading">
             <div class="section-title"><h2 id="fire-legend-heading">IDADE DA DETECÇÃO</h2><span>FAIXAS EXCLUSIVAS</span></div>
             <ul class="fire-legend">
-              <li><i class="age-6h"></i>Até 6h</li><li><i class="age-12h"></i>6–12h</li>
-              <li><i class="age-24h"></i>12–24h</li><li><i class="age-3d"></i>1–3d</li>
-              <li><i class="age-7d"></i>3–7d</li><li><i class="age-15d"></i>7–15d</li>
-              <li><i class="age-30d"></i>15–30d</li>
+              <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
+              <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
+              <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
+              <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
             </ul>
             <p class="subtle">Idade calculada em relação ao horário final dos dados exibidos.</p>
           </section>
@@ -88,7 +92,6 @@
           </section>
         </div>
         <div id="anomaly-panel" hidden>
-        <h1>Anomalia<br><span>de focos</span></h1>
         <p class="intro">Compare os focos detectados com a média dos mesmos dias nos dez anos anteriores.</p>
 
         <section class="control-section" aria-labelledby="period-heading">

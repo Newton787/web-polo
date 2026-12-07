@@ -38,6 +38,8 @@ favicon. Não distorcer nem recortar as marcas; preservar os originais.
 ## Componentes existentes
 
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- Análises: o botão de seleção identifica a análise; não repetir seu título no
+  painel. Descrições metodológicas podem ser mantidas.
 - Seletor de período: fundo elevado, seleção vermelha, `aria-pressed` e foco
   visível; o estado selecionado não depende apenas da cor.
 - Métricas: cartões em superfície, valores em tipografia de destaque e

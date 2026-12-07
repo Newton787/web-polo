@@ -9,7 +9,7 @@ import geopandas as gpd
 from pyproj import Transformer
 from shapely.geometry import box
 
-from scripts.etl_focos_operacionais import enrich, load_records, merge_sources, run, source_urls
+from scripts.etl_focos_operacionais import enrich, load_records, merge_sources, monthly_urls, run, source_urls
 from scripts.prepare_base_layers import prepare
 from tests import test_prepare_base_layers
 
@@ -26,6 +26,8 @@ class OperationalFireTests(unittest.TestCase):
         self.assertEqual(len(recent), 73)
         self.assertTrue(recent[0].endswith("20261206_1930.csv"))
         self.assertTrue(recent[-1].endswith("20261207_0730.csv"))
+        self.assertEqual([url[-10:-4] for url in monthly_urls(self.end)], ["202609", "202610", "202611"])
+        self.assertEqual([url[-10:-4] for url in monthly_urls(datetime(2027, 1, 15, tzinfo=timezone.utc))], ["202610", "202611", "202612"])
 
     def test_recent_filters_sensors_dates_and_deduplicates_without_frp(self):
         content = b"""lat,lon,satelite,data
@@ -81,13 +83,21 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(merged.loc[merged.lat == -2, "frp"].iloc[0], 12)
         self.assertTrue(merged.loc[merged.lat == -3, "frp"].isna().all())
 
-    def test_all_seven_windows_are_nested_and_use_exclusive_start(self):
+    def test_all_windows_are_nested_and_monthly_data_excludes_boundaries(self):
         lon, lat = Transformer.from_crs(5880, 4326, always_xy=True).transform(test_prepare_base_layers.X + 500, test_prepare_base_layers.Y + 500)
         detections = [
             ("a", "2026-12-07 07:00:00"), ("b", "2026-12-07 01:30:00"),
             ("c", "2026-12-06 19:30:00"), ("d", "2026-12-05 07:30:00"),
             ("e", "2026-11-27 07:30:00"), ("f", "2026-11-12 07:30:00"),
+            ("g", "2026-11-07 07:30:00"), ("h", "2026-09-09 07:30:00"),
+            ("excluded", "2026-09-08 07:30:00"),
         ]
+
+        def fake_get(url):
+            month = url[-10:-4]
+            rows = ["id,lat,lon,satelite,data_hora_gmt"]
+            rows += [f"{id},{lat},{lon},NOAA-20,{timestamp}" for id, timestamp in detections if timestamp[:7].replace("-", "") == month]
+            return ("\n".join(rows) + "\n").encode()
 
         def fake_fetch(urls):
             outputs = []
@@ -108,10 +118,10 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             test_prepare_base_layers.PrepareBaseLayersTests().create_sources(root)
             territory = root / "territories.gpkg"
             prepare(root, None, territory, root / "base", 0)
-            with patch("scripts.etl_focos_operacionais.fetch_many", side_effect=fake_fetch):
+            with patch("scripts.etl_focos_operacionais.fetch_many", side_effect=fake_fetch), patch("scripts.etl_focos_operacionais.get_csv", side_effect=fake_get):
                 run(territory, root / "live", self.end)
             previous = set()
-            for label, count in zip(("6h", "12h", "24h", "3d", "7d", "15d", "30d"), (2, 3, 4, 5, 5, 6, 7)):
+            for label, count in zip(("6h", "12h", "24h", "3d", "7d", "15d", "30d", "90d"), (2, 3, 4, 5, 5, 6, 7, 9)):
                 data = json.loads((root / "live" / f"focos_{label}.geojson").read_text(encoding="utf-8"))
                 ids = {feature["properties"]["id"] for feature in data["features"]}
                 self.assertEqual(len(ids), count, label)
@@ -119,6 +129,11 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
                 previous = ids
             self.assertTrue((root / "live" / "limites_estados.geojson").is_file())
             self.assertTrue((root / "live" / "limites_municipios.geojson").is_file())
+
+    def test_monthly_file_rejects_wrong_month(self):
+        csv = b"id,lat,lon,satelite,data_hora_gmt\none,0,-54,NOAA-20,2026-10-01 06:00:00\n"
+        with self.assertRaisesRegex(ValueError, "fora do mês"):
+            load_records([csv], "monthly", self.end - timedelta(days=90), self.end, expected_months=["202609"])
 
 
 if __name__ == "__main__":

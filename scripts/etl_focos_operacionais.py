@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 import geopandas as gpd
 import pandas as pd
+import shapely
 
 if __package__:
     from .prepare_base_layers import web_layer
@@ -21,6 +22,7 @@ else:
 
 
 DAILY_URL = "https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/diario/Brasil/"
+MONTHLY_URL = "https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/mensal/Brasil/"
 TEN_MINUTE_URL = "https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/10min/"
 SENSORS = ("NOAA-20", "NOAA-21")
 OPTIONAL_FIELDS = {
@@ -49,6 +51,7 @@ WINDOWS = {
     "7d": timedelta(days=7),
     "15d": timedelta(days=15),
     "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
 }
 
 
@@ -84,43 +87,61 @@ def source_urls(end):
     return daily, ten_min
 
 
-def load_records(contents, kind, start, end, expected_dates=None):
+def monthly_urls(end):
+    start = end - timedelta(days=90)
+    last = end - timedelta(days=30)
+    month = start.date().replace(day=1)
+    urls = []
+    while month <= last.date():
+        urls.append(MONTHLY_URL + f"focos_mensal_br_{month:%Y%m}.csv")
+        month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return urls
+
+
+def load_records(contents, kind, start, end, expected_dates=None, expected_months=None, bbox=None):
     if expected_dates is not None and len(contents) != len(expected_dates):
         raise ValueError("Quantidade de arquivos e datas esperadas não coincide.")
+    if expected_months is not None and len(contents) != len(expected_months):
+        raise ValueError("Quantidade de arquivos e meses esperados não coincide.")
     frames = []
-    time_column = "data_hora_gmt" if kind == "daily" else "data"
+    time_column = "data" if kind == "recent" else "data_hora_gmt"
     required = {"lat", "lon", "satelite", time_column}
-    if kind == "daily":
+    if kind != "recent":
         required.add("id")
     for index, content in enumerate(contents):
-        frame = pd.read_csv(io.BytesIO(content), skipinitialspace=True, low_memory=False)
-        if not required.issubset(frame.columns):
-            raise ValueError(f"CSV {kind} sem campos: {sorted(required - set(frame.columns))}.")
-        frame = frame.loc[frame["satelite"].isin(SENSORS)].copy()
-        if frame.empty:
-            continue
-        frame["timestamp"] = pd.to_datetime(frame[time_column], utc=True, errors="coerce")
-        if frame["timestamp"].isna().any():
-            raise ValueError(f"CSV {kind} contém data inválida para os sensores selecionados.")
-        if expected_dates is not None and (frame["timestamp"].dt.date != expected_dates[index]).any():
-            raise ValueError("O arquivo diário contém detecções fora da data declarada no nome.")
-        frame = frame.loc[(frame["timestamp"] > start) & (frame["timestamp"] <= end)].copy()
-        for col in ("lat", "lon"):
-            frame[col] = pd.to_numeric(frame[col], errors="coerce")
-        if frame[["lat", "lon"]].isna().any().any() or (~frame["lat"].between(-90, 90)).any() or (~frame["lon"].between(-180, 180)).any():
-            raise ValueError(f"CSV {kind} contém coordenadas inválidas.")
-        if kind == "daily":
-            if frame["id"].isna().any() or frame["id"].astype(str).str.strip().eq("").any():
-                raise ValueError("O arquivo diário contém identificador ausente.")
-            frame["id"] = frame["id"].astype(str)
-        else:
-            frame["id"] = [
-                hashlib.sha256(f"{sensor}|{timestamp.isoformat()}|{lat:.6f}|{lon:.6f}".encode()).hexdigest()
-                for sensor, timestamp, lat, lon in zip(frame["satelite"], frame["timestamp"], frame["lat"], frame["lon"])
-            ]
-        for output, source in OPTIONAL_FIELDS.items():
-            frame[output] = pd.to_numeric(frame[source], errors="raise") if kind == "daily" and source in frame else None
-        frames.append(frame[["id", "lat", "lon", "satelite", "timestamp", *OPTIONAL_FIELDS]])
+        for frame in pd.read_csv(io.BytesIO(content), skipinitialspace=True, low_memory=False, chunksize=100000):
+            if not required.issubset(frame.columns):
+                raise ValueError(f"CSV {kind} sem campos: {sorted(required - set(frame.columns))}.")
+            frame = frame.loc[frame["satelite"].isin(SENSORS)].copy()
+            if frame.empty:
+                continue
+            frame["timestamp"] = pd.to_datetime(frame[time_column], utc=True, errors="coerce")
+            if frame["timestamp"].isna().any():
+                raise ValueError(f"CSV {kind} contém data inválida para os sensores selecionados.")
+            if expected_dates is not None and (frame["timestamp"].dt.date != expected_dates[index]).any():
+                raise ValueError("O arquivo diário contém detecções fora da data declarada no nome.")
+            if expected_months is not None and (frame["timestamp"].dt.strftime("%Y%m") != expected_months[index]).any():
+                raise ValueError("O arquivo mensal contém detecções fora do mês declarado no nome.")
+            frame = frame.loc[(frame["timestamp"] > start) & (frame["timestamp"] <= end)].copy()
+            for col in ("lat", "lon"):
+                frame[col] = pd.to_numeric(frame[col], errors="coerce")
+            if frame[["lat", "lon"]].isna().any().any() or (~frame["lat"].between(-90, 90)).any() or (~frame["lon"].between(-180, 180)).any():
+                raise ValueError(f"CSV {kind} contém coordenadas inválidas.")
+            if bbox is not None:
+                west, south, east, north = bbox
+                frame = frame.loc[frame.lon.between(west, east) & frame.lat.between(south, north)].copy()
+            if kind != "recent":
+                if frame["id"].isna().any() or frame["id"].astype(str).str.strip().eq("").any():
+                    raise ValueError(f"O arquivo {kind} contém identificador ausente.")
+                frame["id"] = frame["id"].astype(str)
+            else:
+                frame["id"] = [
+                    hashlib.sha256(f"{sensor}|{timestamp.isoformat()}|{lat:.6f}|{lon:.6f}".encode()).hexdigest()
+                    for sensor, timestamp, lat, lon in zip(frame["satelite"], frame["timestamp"], frame["lat"], frame["lon"])
+                ]
+            for output, source in OPTIONAL_FIELDS.items():
+                frame[output] = pd.to_numeric(frame[source], errors="raise") if kind != "recent" and source in frame else None
+            frames.append(frame[["id", "lat", "lon", "satelite", "timestamp", *OPTIONAL_FIELDS]])
     if not frames:
         return pd.DataFrame(columns=["id", "lat", "lon", "satelite", "timestamp", *OPTIONAL_FIELDS])
     result = pd.concat(frames, ignore_index=True)
@@ -183,7 +204,8 @@ def enrich(records, boundary, layers):
     west, south, east, north = projected_boundary.bounds
     records = records.loc[records.lon.between(west, east) & records.lat.between(south, north)].copy()
     points = gpd.GeoDataFrame(records, geometry=gpd.points_from_xy(records.lon, records.lat), crs="EPSG:4326").to_crs("EPSG:5880")
-    points = points.loc[points.geometry.intersects(boundary)].copy().reset_index(drop=True)
+    shapely.prepare(boundary)
+    points = points.loc[shapely.intersects(boundary, points.geometry.array)].copy().reset_index(drop=True)
     memberships = {}
     for kind, frame in layers.items():
         joined = gpd.sjoin(points[["geometry"]], frame[["area_id", "geometry"]], how="inner", predicate="intersects")
@@ -205,11 +227,19 @@ def run(territory, output_dir, end):
     if end.tzinfo is None or end.utcoffset() != timedelta(0) or end.second or end.microsecond or end.minute % 10:
         raise ValueError("O instante final deve ser UTC e alinhado a 10 minutos.")
     daily_urls, recent_urls = source_urls(end)
+    older_urls = monthly_urls(end)
     daily_dates = [datetime.strptime(url[-12:-4], "%Y%m%d").date() for url in daily_urls]
+    boundary, layers, catalog = load_areas(territory)
+    bbox = gpd.GeoSeries([boundary], crs="EPSG:5880").to_crs("EPSG:4326").total_bounds
+    older = []
+    for url in older_urls:
+        older.append(load_records([get_csv(url)], "monthly", end - timedelta(days=90), end - timedelta(days=30),
+                                  expected_months=[url[-10:-4]], bbox=bbox))
     daily = load_records(fetch_many(daily_urls), "daily", end - timedelta(days=30), end, daily_dates)
     recent = load_records(fetch_many(recent_urls), "recent", end - timedelta(hours=12), end)
-    records = merge_sources(daily, recent)
-    boundary, layers, catalog = load_areas(territory)
+    records = pd.concat([*older, merge_sources(daily, recent)], ignore_index=True)
+    if records["id"].duplicated().any():
+        raise ValueError("Identificador duplicado entre fontes mensais e recentes.")
     output_dir.mkdir(parents=True, exist_ok=True)
     features = enrich(records, boundary, layers)
     for label, duration in WINDOWS.items():
@@ -223,11 +253,11 @@ def run(territory, output_dir, end):
             "metadata": {
                 "start_utc_exclusive": start.isoformat().replace("+00:00", "Z"),
                 "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
-                "source": "INPE BDQueimadas — arquivos diários e de 10 minutos",
+                "source": "INPE BDQueimadas — arquivos mensais, diários e de 10 minutos" if label == "90d" else "INPE BDQueimadas — arquivos diários e de 10 minutos",
                 "provisional": True,
                 "coverage_note": "Registros podem chegar com atraso ou ser revisados; a existência dos arquivos não comprova completude.",
                 "identity_note": "Arquivos de 10 minutos não têm ID; registros idênticos por sensor, horário e coordenadas são conciliados com os diários.",
-                "source_files": daily_urls + recent_urls,
+                "source_files": (older_urls if label == "90d" else []) + daily_urls + recent_urls,
                 "count": len(selected),
             },
             "features": selected,

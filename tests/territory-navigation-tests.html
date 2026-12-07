@@ -6,6 +6,8 @@
   <nav id="territory-breadcrumb"></nav>
   <section id="territory-menu" hidden></section>
   <select id="fires-satellite"><option value="ambos">Ambos</option><option value="NOAA-20">NOAA-20</option></select>
+  <button id="fires-band-only" aria-pressed="false"></button>
+  <button data-fire-window="12h"></button><button data-fire-window="24h"></button>
   <p id="fires-status"></p><p id="territory-status"></p>
   <span id="territory-total"></span><span id="territory-sensors"></span>
   <span id="map-place"></span><span id="map-description"></span>
@@ -36,17 +38,25 @@
       type: "FeatureCollection",
       metadata: { count: 4, start_utc_exclusive: "2026-01-01T00:00:00Z", end_utc_inclusive: "2026-01-08T00:00:00Z" },
       features: [
-        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["PA"], municipios: ["1"], ucs: ["4", "6"], tis: ["5"] } } },
-        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["PA"], municipios: ["2"], ucs: ["4"], tis: [] } } },
-        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: ["6"], tis: ["5", "7"] } } },
+        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T23:00:00Z", areas: { estados: ["PA"], municipios: ["1"], ucs: ["4", "6"], tis: ["5"] } } },
+        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T18:00:00Z", areas: { estados: ["PA"], municipios: ["2"], ucs: ["4"], tis: [] } } },
+        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T12:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: ["6"], tis: ["5", "7"] } } },
         { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: [], tis: ["7"] } } },
       ],
     };
-    window.fetch = async (path) => ({
-      ok: true,
-      json: async () => path.includes("territorios_focos") ? catalog :
-        path.includes("limites_estados") ? states : path.includes("limites_municipios") ? municipalities : fires,
-    });
+    window.fetch = async (path) => {
+      let payload = fires;
+      if (path.includes("territorios_focos")) payload = catalog;
+      else if (path.includes("limites_estados")) payload = states;
+      else if (path.includes("limites_municipios")) payload = municipalities;
+      else if (path.includes("focos_12h") || path.includes("focos_24h")) {
+        const hours = path.includes("12h") ? 12 : 24;
+        const start = new Date(Date.parse(fires.metadata.end_utc_inclusive) - hours * 3600000).toISOString();
+        const features = fires.features.filter((item) => Date.parse(item.properties.acq_datetime_utc) > Date.parse(start));
+        payload = { ...fires, metadata: { ...fires.metadata, start_utc_exclusive: start, count: features.length }, features };
+      }
+      return { ok: true, json: async () => payload };
+    };
 
     const layers = new Set();
     const map = {
@@ -165,6 +175,17 @@
       clickText(path, "Amazônia Legal");
       clickText(menu, "Toda a Amazônia Legal");
       assert(document.getElementById("map-place").textContent === "Amazônia Legal", "Retorno ao nível inicial falhou.");
+      const period12 = document.querySelector('[data-fire-window="12h"]');
+      period12.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "1" && document.getElementById("fires-status").textContent.includes("Faixa isolada"), "Ctrl + 12h deve exibir somente 6–12h.");
+      document.getElementById("fires-band-only").click();
+      assert(total() === "2", "O botão deve restaurar a janela acumulada.");
+      document.getElementById("fires-band-only").click();
+      assert(total() === "1", "O botão deve isolar a faixa sem teclado.");
+      document.querySelector('[data-fire-window="24h"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "3", "Clique comum deve voltar à janela acumulada.");
       document.getElementById("result").textContent = "PASS";
     } catch (error) {
       document.getElementById("result").textContent = `FAIL: ${error.message}`;

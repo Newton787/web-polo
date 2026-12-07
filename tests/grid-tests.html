@@ -43,12 +43,15 @@
         throw new Error("Anomaly color mismatch");
       }
       const end = Date.parse("2026-12-07T12:00:00Z");
-      for (const [hours, expected] of [[6,"6h"],[6.001,"12h"],[12,"12h"],[24,"24h"],[72,"3d"],[168,"7d"],[360,"15d"],[720,"30d"]]) {
+      for (const [hours, expected] of [[0,"6h"],[5.999,"6h"],[6,"12h"],[12,"24h"],[24,"3d"],[72,"7d"],[168,"15d"],[360,"30d"],[720,"90d"],[2159.999,"90d"]]) {
         if (fireAgeBand(end - hours * 3600000, end) !== expected) throw new Error(`Incorrect age band: ${hours}`);
       }
       let rejected = false;
       try { fireAgeBand(end + 1, end); } catch (error) { rejected = error instanceof RangeError; }
       if (!rejected) throw new Error("Future detections must be rejected");
+      rejected = false;
+      try { fireAgeBand(end - 2160 * 3600000, end); } catch (error) { rejected = error instanceof RangeError; }
+      if (!rejected) throw new Error("The exclusive 90-day boundary must be rejected");
       result.textContent = "PASS";
     } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

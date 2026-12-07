@@ -6,12 +6,13 @@ export const FIRE_AGE_BANDS = [
   { key: "7d", maxHours: 168 },
   { key: "15d", maxHours: 360 },
   { key: "30d", maxHours: 720 },
+  { key: "90d", maxHours: 2160 },
 ];
 
 export function fireAgeBand(timestamp, endTimestamp) {
   const age = endTimestamp - timestamp;
-  if (!Number.isFinite(age) || age < 0 || age > 720 * 60 * 60 * 1000) {
-    throw new RangeError("Horário de foco fora da janela de 30 dias.");
+  if (!Number.isFinite(age) || age < 0 || age >= 2160 * 60 * 60 * 1000) {
+    throw new RangeError("Horário de foco fora da janela de 90 dias.");
   }
-  return FIRE_AGE_BANDS.find((band) => age <= band.maxHours * 60 * 60 * 1000).key;
+  return FIRE_AGE_BANDS.find((band) => age < band.maxHours * 60 * 60 * 1000).key;
 }

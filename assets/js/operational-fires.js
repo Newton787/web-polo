@@ -20,6 +20,7 @@ export function initOperationalFires(map, L) {
   const breadcrumb = $("territory-breadcrumb");
   const territoryMenu = $("territory-menu");
   const periodButtons = [...document.querySelectorAll("[data-fire-window]")];
+  const bandButton = $("fires-band-only");
   const colors = Object.fromEntries(FIRE_AGE_BANDS.map(({ key }) => [
     key, getComputedStyle(document.documentElement).getPropertyValue(`--fire-${key}`).trim(),
   ]));
@@ -29,6 +30,7 @@ export function initOperationalFires(map, L) {
   let catalog;
   let data;
   let currentWindow = "7d";
+  let bandOnly = false;
   let request;
   let states;
   let municipalities;
@@ -280,6 +282,7 @@ export function initOperationalFires(map, L) {
     if (data) {
       for (const entry of data.entries) {
         if (satellite.value !== "ambos" && entry.properties.satellite !== satellite.value) continue;
+        if (bandOnly && entry.band !== currentWindow) continue;
         for (const kind of areaKinds) {
           for (const id of entry.properties.areas[kind]) counts[kind].set(id, (counts[kind].get(id) || 0) + 1);
         }
@@ -291,9 +294,11 @@ export function initOperationalFires(map, L) {
       const meta = data.metadata;
       const start = new Date(meta.start_utc_exclusive);
       const end = new Date(meta.end_utc_inclusive);
+      const bandIndex = FIRE_AGE_BANDS.findIndex((band) => band.key === currentWindow);
+      const displayEnd = bandOnly && bandIndex > 0 ? new Date(end.getTime() - FIRE_AGE_BANDS[bandIndex - 1].maxHours * 3600000) : end;
       const stale = Date.now() - end.getTime() > 18 * 60 * 60 * 1000;
       status.classList.remove("error");
-      status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${formatTime.format(start)}–${formatTime.format(end)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(end)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada." : ""}`;
+      status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatTime.format(start)}–${formatTime.format(displayEnd)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(displayEnd)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada." : ""}`;
     }
     renderTerritory(counts, selectedEntries.length, sensorCounts);
     if (map.hasLayer(fireLayer)) fireLayer.schedule();
@@ -512,14 +517,21 @@ export function initOperationalFires(map, L) {
     }
   }
 
-  for (const button of periodButtons) button.addEventListener("click", () => {
+  for (const button of periodButtons) button.addEventListener("click", (event) => {
     currentWindow = button.dataset.fireWindow;
+    bandOnly = event.ctrlKey;
+    bandButton.setAttribute("aria-pressed", String(bandOnly));
     for (const option of periodButtons) {
       const active = option === button;
       option.classList.toggle("active", active);
       option.setAttribute("aria-pressed", String(active));
     }
     load();
+  });
+  bandButton.addEventListener("click", () => {
+    bandOnly = !bandOnly;
+    bandButton.setAttribute("aria-pressed", String(bandOnly));
+    render();
   });
   satellite.addEventListener("change", render);
   document.addEventListener("click", (event) => {
