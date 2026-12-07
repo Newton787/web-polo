@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO territory navigation tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <nav id="territory-breadcrumb"></nav>
+  <section id="territory-menu" hidden></section>
+  <select id="fires-satellite"><option value="ambos">Ambos</option></select>
+  <p id="fires-status"></p><p id="territory-status"></p>
+  <span id="territory-total"></span><span id="territory-sensors"></span>
+  <span id="map-place"></span><span id="map-description"></span>
+  <h3 id="territory-list-title"></h3><div id="territory-list"></div>
+  <div id="overlay"></div>
+  <script type="module">
+    import { initOperationalFires } from "../assets/js/operational-fires.js";
+
+    const catalog = {
+      estados: [{ id: "PA", nome: "Pará" }, { id: "MT", nome: "Mato Grosso" }],
+      municipios: [
+        { id: "1", nome: "Melgaço", uf: "PA" },
+        { id: "2", nome: "Gurupá", uf: "PA" },
+        { id: "3", nome: "Barão de Melgaço", uf: "MT" },
+      ],
+      ucs: [{ id: "4", nome: "Parque" }],
+      tis: [{ id: "5", nome: "Terra indígena" }],
+    };
+    const states = {
+      type: "FeatureCollection",
+      features: catalog.estados.map((item) => ({ properties: { abbrev_state: item.id } })),
+    };
+    const municipalities = {
+      type: "FeatureCollection",
+      features: catalog.municipios.map((item) => ({ properties: { abbrev_state: item.uf, code_muni: item.id } })),
+    };
+    const fires = {
+      type: "FeatureCollection",
+      metadata: { count: 0, start_utc_exclusive: "2026-01-01T00:00:00Z", end_utc_inclusive: "2026-01-08T00:00:00Z" },
+      features: [],
+    };
+    window.fetch = async (path) => ({
+      ok: true,
+      json: async () => path.includes("territorios_focos") ? catalog :
+        path.includes("limites_estados") ? states : path.includes("limites_municipios") ? municipalities : fires,
+    });
+
+    const layers = new Set();
+    const map = {
+      createPane: () => ({ style: {} }),
+      getPanes: () => ({ overlayPane: document.getElementById("overlay") }),
+      on() {}, off() {}, getSize: () => ({ x: 1, y: 1 }),
+      containerPointToLayerPoint: () => [0, 0],
+      getBounds: () => ({ pad() { return this; }, contains: () => true }),
+      getZoom: () => 3, fitBounds() {},
+      hasLayer: (layer) => layers.has(layer),
+      removeLayer(layer) { layers.delete(layer); if (layer.onRemove) layer.onRemove(this); },
+    };
+    const L = {
+      Layer: { extend: (methods) => {
+        class Layer {
+          addTo(target) { layers.add(this); this.onAdd(target); return this; }
+        }
+        Object.assign(Layer.prototype, methods);
+        return Layer;
+      } },
+      DomUtil: { create: (tag) => document.createElement(tag), setPosition() {} },
+      geoJSON(collection, options) {
+        const children = collection.features.filter((feature) => !options.filter || options.filter(feature))
+          .map((feature) => ({ feature, on() {}, getBounds: () => [[0, 0], [1, 1]] }));
+        for (const layer of children) options.onEachFeature(layer.feature, layer);
+        return {
+          addTo() { layers.add(this); return this; },
+          getLayers: () => children,
+          getBounds: () => [[0, 0], [1, 1]],
+          setStyle() {},
+        };
+      },
+    };
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const menu = document.getElementById("territory-menu");
+    const path = document.getElementById("territory-breadcrumb");
+    const clickText = (root, text) => {
+      const button = [...root.querySelectorAll("button")].find((item) => item.textContent === text);
+      assert(button, `Botão ausente: ${text}`);
+      button.click();
+    };
+    const search = (value) => {
+      const input = menu.querySelector("input");
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    try {
+      const controller = initOperationalFires(map, L);
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 3000;
+        function check() {
+          if (document.getElementById("territory-list").childElementCount) resolve();
+          else if (Date.now() >= deadline) reject(new Error("Catálogo não carregado."));
+          else setTimeout(check, 10);
+        }
+        check();
+      });
+      clickText(path, "Amazônia Legal");
+      assert([...menu.querySelectorAll("button")].map((item) => item.textContent).join("|") ===
+        "Toda a Amazônia Legal|Estados|Municípios|Unidades de conservação|Terras indígenas", "Categorias incorretas.");
+      clickText(menu, "Estados");
+      assert(!menu.hidden, "O submenu não deve fechar ao escolher uma categoria.");
+      clickText(menu, "Pará (PA)");
+      clickText(path, "Pará");
+      search("melgaco");
+      assert(menu.querySelectorAll(".territory-menu-list button").length === 1, "Busca deve limitar os municípios ao estado.");
+      clickText(menu, "Melgaço — PA (1)");
+      assert(path.textContent.includes("Pará") && path.textContent.includes("Melgaço"), "Caminho territorial incorreto.");
+      clickText(path, "Melgaço");
+      search("gurupa");
+      clickText(menu, "Gurupá — PA (2)");
+      assert(document.getElementById("map-place").textContent === "Gurupá", "Município não selecionado.");
+      controller.setVisible(false);
+      assert(path.hidden, "A navegação de focos deve ficar oculta na anomalia.");
+      controller.setVisible(true);
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Unidades de conservação");
+      clickText(menu, "Parque (4)");
+      assert(document.getElementById("map-place").textContent === "Parque", "Unidade de conservação não selecionada.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Terras indígenas");
+      clickText(menu, "Terra indígena (5)");
+      assert(document.getElementById("map-place").textContent === "Terra indígena", "Terra indígena não selecionada.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
+      assert(document.getElementById("map-place").textContent === "Amazônia Legal", "Retorno ao nível inicial falhou.");
+      document.getElementById("result").textContent = "PASS";
+    } catch (error) {
+      document.getElementById("result").textContent = `FAIL: ${error.message}`;
+      throw error;
+    }
+  </script>
+</body>
+</html>

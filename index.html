@@ -20,9 +20,9 @@
   <header class="topbar">
     <a class="brand" href="./" aria-label="POLO, início">
       <img class="brand-logo" src="./assets/img/polo-texto-dark.png" alt="POLO" width="1954" height="664">
-      <span class="brand-description">MONITORAMENTO<br>AMBIENTAL</span>
     </a>
-    <div class="topbar-note"><span class="status-dot" aria-hidden="true"></span> AMAZÔNIA LEGAL <span class="separator">/</span> MONITORAMENTO</div>
+    <nav id="territory-breadcrumb" class="territory-breadcrumb" aria-label="Navegação territorial"></nav>
+    <section id="territory-menu" class="territory-menu" aria-label="Selecionar território" hidden></section>
     <span class="version">VERSÃO INICIAL</span>
   </header>
 
@@ -42,8 +42,14 @@
           <button type="button" id="mode-anomaly" aria-pressed="false">Anomalia</button>
         </div>
         <div id="fire-panel">
-          <h1>Focos de<br><span>calor</span></h1>
-          <p class="intro">Consulte as detecções NOAA-20 e NOAA-21 por estado ou município.</p>
+          <div class="fires-controls">
+            <label for="fires-satellite">Satélite</label>
+            <select id="fires-satellite">
+              <option value="ambos">Ambos</option>
+              <option value="NOAA-20">NOAA-20</option>
+              <option value="NOAA-21">NOAA-21</option>
+            </select>
+          </div>
           <section class="control-section" aria-labelledby="fires-period-heading">
             <div class="section-title"><h2 id="fires-period-heading">PERÍODO DE ANÁLISE</h2><span>JANELA MÓVEL</span></div>
             <div class="periods fire-periods" role="group" aria-label="Selecionar período dos focos">
@@ -54,14 +60,6 @@
               <button type="button" data-fire-window="7d" aria-pressed="true" class="active">7d</button>
               <button type="button" data-fire-window="15d" aria-pressed="false">15d</button>
               <button type="button" data-fire-window="30d" aria-pressed="false">30d</button>
-            </div>
-            <div class="fires-controls">
-              <label for="fires-satellite">Satélite</label>
-              <select id="fires-satellite">
-                <option value="ambos">Ambos</option>
-                <option value="NOAA-20">NOAA-20</option>
-                <option value="NOAA-21">NOAA-21</option>
-              </select>
             </div>
             <p id="fires-status" class="status-message" role="status" aria-live="polite">Carregando focos…</p>
             <p class="subtle">Fontes: arquivos diários e de 10 minutos do INPE, conciliados por sensor, horário e coordenadas exatos. Dados provisórios: registros podem chegar com atraso ou ser revisados. A ausência de focos não comprova ausência de fogo.</p>
@@ -78,7 +76,6 @@
           </section>
           <section class="control-section" aria-labelledby="territory-heading">
             <div class="section-title"><h2 id="territory-heading">ESTATÍSTICAS TERRITORIAIS</h2><span>UMA ÁREA POR VEZ</span></div>
-            <nav id="territory-breadcrumb" class="territory-breadcrumb" aria-label="Navegação territorial"></nav>
             <p id="territory-status" class="status-message" role="status" aria-live="polite">Carregando limites…</p>
             <div class="metrics territory-metrics">
               <div><span>FOCOS NA ÁREA</span><strong id="territory-total">—</strong></div>
@@ -87,21 +84,6 @@
             <h3 id="territory-list-title" class="territory-list-title">ESTADOS</h3>
             <div id="territory-list" class="territory-list"></div>
             <p class="subtle">As contagens usam limites completos; as linhas no mapa são simplificadas para visualização.</p>
-          </section>
-          <section class="control-section" aria-labelledby="other-territories-heading">
-            <div class="section-title"><h2 id="other-territories-heading">OUTRAS ÁREAS</h2><span>CONSULTA INDIVIDUAL</span></div>
-            <div class="fires-controls">
-              <label for="fires-area-type">Tipo de território</label>
-              <select id="fires-area-type">
-                <option value="amazonia">Amazônia Legal</option>
-                <option value="estados">Estado</option>
-                <option value="municipios">Município</option>
-                <option value="ucs">Unidade de conservação</option>
-                <option value="tis">Terra indígena</option>
-              </select>
-              <label id="fires-area-label" for="fires-area" hidden>Território</label>
-              <select id="fires-area" hidden></select>
-            </div>
             <p class="subtle">Contagens de áreas diferentes são independentes e podem se sobrepor.</p>
           </section>
         </div>
