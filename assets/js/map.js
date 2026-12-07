@@ -1,4 +1,5 @@
 import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
+import { initOperationalFires } from "./operational-fires.js";
 
 const $ = (id) => document.getElementById(id);
 const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];
@@ -48,6 +49,7 @@ function init() {
     tiles.addTo(map);
   }
   map.fitBounds([[-18.5, -74.5], [6.5, -43.0]], { padding: [20, 20] });
+  initOperationalFires(map, L);
 
   const HexLayer = L.Layer.extend({
     onAdd(currentMap) {

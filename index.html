@@ -75,11 +75,42 @@
           </div>
         </section>
 
+        <section class="control-section" aria-labelledby="fires-heading">
+          <div class="section-title"><h2 id="fires-heading">FOCOS OPERACIONAIS</h2><span>NOAA-20 / NOAA-21</span></div>
+          <label class="fires-toggle"><input id="fires-enabled" type="checkbox"> Mostrar focos no mapa</label>
+          <div class="fires-controls">
+            <label for="fires-window">Período</label>
+            <select id="fires-window">
+              <option value="6h">Últimas 6 horas</option>
+              <option value="24h">Últimas 24 horas</option>
+              <option value="7d">Últimos 7 dias</option>
+            </select>
+            <label for="fires-satellite">Satélite</label>
+            <select id="fires-satellite">
+              <option value="ambos">Ambos</option>
+              <option value="NOAA-20">NOAA-20</option>
+              <option value="NOAA-21">NOAA-21</option>
+            </select>
+            <label for="fires-area-type">Tipo de território</label>
+            <select id="fires-area-type">
+              <option value="amazonia">Amazônia Legal</option>
+              <option value="estados">Estado</option>
+              <option value="municipios">Município</option>
+              <option value="ucs">Unidade de conservação</option>
+              <option value="tis">Terra indígena</option>
+            </select>
+            <label id="fires-area-label" for="fires-area" hidden>Território</label>
+            <select id="fires-area" hidden></select>
+          </div>
+          <p id="fires-status" class="status-message" role="status" aria-live="polite">Ative a camada para consultar os focos.</p>
+          <p class="subtle">NOAA-20: amarelo; NOAA-21: azul. Contagens por área são independentes e podem se sobrepor. Dados provisórios: o INPE pode receber focos com atraso ou revisar registros. As 6h usam arquivos de 10 minutos; 24h e 7d usam arquivos diários.</p>
+        </section>
+
         <section class="method">
           <div class="method-title">SOBRE OS DADOS</div>
           <p><strong id="baseline-label">Referência histórica</strong><br><span id="sensor-label">NPP-375 e NOAA-20</span></p>
-          <p>Fonte: INPE BDQueimadas · horário de Manaus, 10h–22h. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
-          <p>PM2.5, focos operacionais e demais camadas ainda não estão disponíveis nesta versão.</p>
+          <p>Anomalia: INPE BDQueimadas · horário de Manaus, 10h–22h. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
+          <p>PM2.5 e demais análises ainda não estão disponíveis nesta versão.</p>
         </section>
       </div>
       <footer class="sidebar-footer"><span>POLO <b>·</b> PESQUISA E EDUCAÇÃO</span><a href="https://github.com/Newton787/web-polo" target="_blank" rel="noopener noreferrer">CÓDIGO ↗</a></footer>
