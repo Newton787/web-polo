@@ -12,12 +12,13 @@
   <span id="territory-total"></span><span id="territory-sensors"></span>
   <span id="map-place"></span><span id="map-description"></span>
   <h3 id="territory-list-title"></h3><div id="territory-list"></div>
+  <p id="monthly-status"></p><div id="monthly-list"></div>
   <div id="overlay"></div>
   <script type="module">
     import { initOperationalFires } from "../assets/js/operational-fires.js";
 
     const catalog = {
-      estados: [{ id: "PA", nome: "Pará" }, { id: "MT", nome: "Mato Grosso" }],
+      estados: [{ id: "PA", nome: "Pará" }, { id: "MT", nome: "Mato Grosso" }, { id: "AM", nome: "Amazonas" }],
       municipios: [
         { id: "1", nome: "Melgaço", uf: "PA" },
         { id: "2", nome: "Gurupá", uf: "PA" },
@@ -45,9 +46,29 @@
         { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: [], tis: ["7"] } } },
       ],
     };
+    const annualYear = new Date().getUTCFullYear();
+    const annualSatellites = {};
+    for (const sensor of ["NOAA-20", "NOAA-21"]) {
+      const features = fires.features.filter((feature) => feature.properties.satellite === sensor);
+      const stats = { total: features.length };
+      for (const kind of ["estados", "municipios", "ucs", "tis"]) {
+        const groups = new Map();
+        for (const feature of features) {
+          const ids = JSON.stringify(feature.properties.areas[kind]);
+          groups.set(ids, (groups.get(ids) || 0) + 1);
+        }
+        stats[kind] = [...groups].map(([ids, count]) => [JSON.parse(ids), count]);
+      }
+      annualSatellites[sensor] = stats;
+    }
+    const annual = {
+      year: annualYear, end_utc_inclusive: `${annualYear}-01-31T23:59:00Z`,
+      months: [{ month: 1, satellites: annualSatellites }],
+    };
     window.fetch = async (path) => {
       let payload = fires;
-      if (path.includes("territorios_focos")) payload = catalog;
+      if (path.includes("focos_mensais")) payload = annual;
+      else if (path.includes("territorios_focos")) payload = catalog;
       else if (path.includes("limites_estados")) payload = states;
       else if (path.includes("limites_municipios")) payload = municipalities;
       else if (path.includes("focos_12h") || path.includes("focos_24h")) {
@@ -79,10 +100,11 @@
         return Layer;
       } },
       DomUtil: { create: (tag) => document.createElement(tag), setPosition() {} },
+      DomEvent: { stopPropagation() {} },
       latLngBounds: () => ({ extend() {} }),
       geoJSON(collection, options) {
         const children = collection.features.filter((feature) => !options.filter || options.filter(feature))
-          .map((feature) => ({ feature, on() {}, getBounds: () => [[0, 0], [1, 1]] }));
+          .map((feature) => ({ feature, on(name, callback) { this[name] = callback; }, getBounds: () => [[0, 0], [1, 1]] }));
         for (const layer of children) options.onEachFeature(layer.feature, layer);
         return {
           addTo() { layers.add(this); return this; },
@@ -126,12 +148,20 @@
       clickText(path, "Amazônia Legal");
       assert([...menu.querySelectorAll("button")].map((item) => item.textContent).join("|") ===
         "Toda a Amazônia Legal|Estados|Municípios|Unidades de conservação|Terras indígenas", "Categorias incorretas.");
+      clickText(menu, "Toda a Amazônia Legal");
+      [...document.querySelectorAll("#territory-list button")].find((item) => item.textContent.startsWith("Pará")).click();
+      const stateLayer = [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) => child.feature.properties.abbrev_state === "MT"));
+      stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT").click({ originalEvent: { shiftKey: true } });
+      assert(total() === "4" && path.textContent.includes("2 estados"), "Shift + clique no mapa deve adicionar outro estado.");
+      assert(document.getElementById("territory-list").childElementCount === 2, "Lista deve omitir estados não selecionados.");
+      clickText(path, "Amazônia Legal");
       clickText(menu, "Estados");
       assert(!menu.hidden, "O submenu não deve fechar ao escolher uma categoria.");
       check("Pará (PA)");
       check("Mato Grosso (MT)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "4", "Seleção de estados deve incluir todos os focos.");
+      assert(document.getElementById("territory-list").childElementCount === 2, "Lista deve conter somente os estados selecionados.");
       clickText(path, "2 estados");
       check("Mato Grosso (MT)");
       clickText(menu, "Aplicar seleção");
@@ -147,7 +177,7 @@
       clickText(menu, "Aplicar seleção");
       assert(total() === "2", "Municípios selecionados através da busca devem ser combinados.");
       const rows = document.getElementById("territory-list");
-      assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Sem focos")).style.getPropertyValue("--bar-width") === "0%", "Município sem focos deve ter barra vazia.");
+      assert(rows.childElementCount === 2 && !rows.textContent.includes("Sem focos"), "Lista deve conter somente os municípios selecionados.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Municípios");
       check("Gurupá — PA (2)");
@@ -162,14 +192,17 @@
       clickText(menu, "Unidades de conservação");
       check("Parque (4)");
       check("Reserva (6)");
+      check("Área menor (8)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre UCs deve ser contado uma única vez.");
+      assert(document.getElementById("monthly-list").textContent.includes("3"), "Série anual deve contar uma vez focos em UCs sobrepostas.");
       assert(document.getElementById("territory-list-title").textContent === "UNIDADES DE CONSERVAÇÃO", "Lista deve mostrar UCs.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Área menor")).style.getPropertyValue("--bar-width") === "50%", "Barra deve ser proporcional ao maior valor.");
       document.getElementById("fires-satellite").value = "NOAA-20";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       assert(total() === "2", "O filtro por satélite deve respeitar a união selecionada.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).style.getPropertyValue("--bar-width") === "50%", "Barras devem acompanhar o filtro de satélite.");
+      assert(document.getElementById("monthly-list").textContent.includes("2"), "Série anual deve acompanhar o filtro de satélite.");
       document.getElementById("fires-satellite").value = "ambos";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).click();
@@ -191,6 +224,7 @@
       period12.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
       assert(total() === "1" && document.getElementById("fires-status").textContent.includes("Faixa isolada"), "Ctrl + 12h deve exibir somente 6–12h.");
+      assert(document.getElementById("monthly-list").textContent.includes("4"), "Série anual não deve ser limitada ao período do mapa.");
       document.getElementById("fires-satellite").value = "NOAA-20";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       assert([...rows.querySelectorAll("button")].every((item) => item.style.getPropertyValue("--bar-width") === "0%"), "Lista sem focos deve ter somente barras vazias.");

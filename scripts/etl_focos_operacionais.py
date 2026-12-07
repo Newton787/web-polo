@@ -1,6 +1,7 @@
 """Export rolling NOAA-20/21 detections and independent territorial membership."""
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -87,15 +88,58 @@ def source_urls(end):
     return daily, ten_min
 
 
-def monthly_urls(end):
-    start = end - timedelta(days=90)
-    last = end - timedelta(days=30)
+def months_between(start, last):
     month = start.date().replace(day=1)
     urls = []
     while month <= last.date():
         urls.append(MONTHLY_URL + f"focos_mensal_br_{month:%Y%m}.csv")
         month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     return urls
+
+
+def monthly_urls(end):
+    return months_between(end - timedelta(days=90), end - timedelta(days=30))
+
+
+def annual_older_urls(end):
+    start = datetime(end.year, 1, 1, tzinfo=timezone.utc)
+    last = end - timedelta(days=90)
+    return months_between(start, last) if last >= start else []
+
+
+def add_annual_features(counts, ids, features, year):
+    for feature in features:
+        properties = feature["properties"]
+        timestamp = datetime.fromisoformat(properties["acq_datetime_utc"].replace("Z", "+00:00"))
+        if timestamp.year != year:
+            continue
+        identifier = properties["id"]
+        if identifier in ids:
+            raise ValueError("Identificador duplicado entre fontes da série anual.")
+        ids.add(identifier)
+        month, sensor = timestamp.month, properties["satellite"]
+        counts[(month, sensor, "total", ())] += 1
+        for kind in AREAS:
+            counts[(month, sensor, kind, tuple(properties["areas"][kind]))] += 1
+
+
+def annual_product(counts, end, urls):
+    months = []
+    for month in range(1, end.month + 1):
+        satellites = {}
+        for sensor in SENSORS:
+            satellites[sensor] = {"total": counts[(month, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+        months.append({"month": month, "satellites": satellites})
+    for (month, sensor, kind, ids), count in sorted(counts.items()):
+        if kind != "total":
+            months[month - 1]["satellites"][sensor][kind].append([list(ids), count])
+    return {
+        "year": end.year,
+        "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
+        "source_files": urls,
+        "coverage_note": "Dados provisórios; registros podem chegar com atraso ou ser revisados.",
+        "months": months,
+    }
 
 
 def load_records(contents, kind, start, end, expected_dates=None, expected_months=None, bbox=None):
@@ -264,6 +308,22 @@ def run(territory, output_dir, end):
         }
         (output_dir / f"focos_{label}.geojson").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         logging.info("%s: %s focos", label, len(selected))
+    annual_counts, annual_ids = Counter(), set()
+    add_annual_features(annual_counts, annual_ids, features, end.year)
+    del result, selected, features, records, daily, recent, older
+    year_start = datetime(end.year, 1, 1, tzinfo=timezone.utc)
+    annual_urls = annual_older_urls(end)
+    for url in annual_urls:
+        older_records = load_records(
+            [get_csv(url)], "monthly", year_start - timedelta(microseconds=1), end - timedelta(days=90),
+            expected_months=[url[-10:-4]], bbox=bbox,
+        )
+        older_features = enrich(older_records, boundary, layers)
+        add_annual_features(annual_counts, annual_ids, older_features, end.year)
+        del older_records, older_features
+        logging.info("Série anual: %s", url)
+    annual = annual_product(annual_counts, end, annual_urls + older_urls + daily_urls + recent_urls)
+    (output_dir / "focos_mensais.json").write_text(json.dumps(annual, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     (output_dir / "territorios_focos.json").write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     for kind, fields in (
         ("estados", ("name_state", "abbrev_state")),

@@ -9,7 +9,7 @@ import geopandas as gpd
 from pyproj import Transformer
 from shapely.geometry import box
 
-from scripts.etl_focos_operacionais import enrich, load_records, merge_sources, monthly_urls, run, source_urls
+from scripts.etl_focos_operacionais import annual_older_urls, enrich, load_records, merge_sources, monthly_urls, run, source_urls
 from scripts.prepare_base_layers import prepare
 from tests import test_prepare_base_layers
 
@@ -28,6 +28,8 @@ class OperationalFireTests(unittest.TestCase):
         self.assertTrue(recent[-1].endswith("20261207_0730.csv"))
         self.assertEqual([url[-10:-4] for url in monthly_urls(self.end)], ["202609", "202610", "202611"])
         self.assertEqual([url[-10:-4] for url in monthly_urls(datetime(2027, 1, 15, tzinfo=timezone.utc))], ["202610", "202611", "202612"])
+        self.assertEqual([url[-10:-4] for url in annual_older_urls(datetime(2027, 1, 15, tzinfo=timezone.utc))], [])
+        self.assertEqual([url[-10:-4] for url in annual_older_urls(datetime(2026, 4, 1, tzinfo=timezone.utc))], ["202601"])
 
     def test_recent_filters_sensors_dates_and_deduplicates_without_frp(self):
         content = b"""lat,lon,satelite,data
@@ -91,6 +93,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             ("e", "2026-11-27 07:30:00"), ("f", "2026-11-12 07:30:00"),
             ("g", "2026-11-07 07:30:00"), ("h", "2026-09-09 07:30:00"),
             ("excluded", "2026-09-08 07:30:00"),
+            ("year_start", "2026-01-01 00:00:00"),
         ]
 
         def fake_get(url):
@@ -127,6 +130,12 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
                 self.assertEqual(len(ids), count, label)
                 self.assertTrue(previous.issubset(ids), label)
                 previous = ids
+            annual = json.loads((root / "live" / "focos_mensais.json").read_text(encoding="utf-8"))
+            self.assertEqual(annual["year"], 2026)
+            self.assertEqual(len(annual["months"]), 12)
+            self.assertEqual(annual["months"][0]["satellites"]["NOAA-20"]["total"], 1)
+            self.assertEqual(annual["months"][8]["satellites"]["NOAA-20"]["total"], 2)
+            self.assertEqual(sum(m["satellites"][sensor]["total"] for m in annual["months"] for sensor in ("NOAA-20", "NOAA-21")), 11)
             self.assertTrue((root / "live" / "limites_estados.geojson").is_file())
             self.assertTrue((root / "live" / "limites_municipios.geojson").is_file())
 

@@ -111,7 +111,7 @@ jobs:
           cp index.html _site/
           cp -R assets _site/assets
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
-          cp data/live/focos_*.geojson data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/territorios_focos.json _site/data/live/
+          cp data/live/focos_*.geojson data/live/focos_mensais.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/territorios_focos.json _site/data/live/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

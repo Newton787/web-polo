@@ -29,6 +29,7 @@ export function initOperationalFires(map, L) {
   let visible = true;
   let catalog;
   let data;
+  let annualData;
   let currentWindow = "7d";
   let bandOnly = false;
   let request;
@@ -261,7 +262,9 @@ export function initOperationalFires(map, L) {
     const kind = stateSelection ? "municipios" :
       (selection.kind === "amazonia" || selection.kind === "estados" ? "estados" : selection.kind);
     $("territory-list-title").textContent = stateSelection ? `MUNICÍPIOS — ${stateSelection.id}` : categoryNames[kind].toLocaleUpperCase("pt-BR");
-    const items = catalog[kind].filter((item) => !stateSelection || item.uf === stateSelection.id);
+    const items = catalog[kind].filter((item) =>
+      (!stateSelection || item.uf === stateSelection.id) &&
+      (selection.kind !== kind || selection.ids.has(item.id)));
     items.sort((a, b) => (counts[kind].get(b.id) || 0) - (counts[kind].get(a.id) || 0) || a.nome.localeCompare(b.nome, "pt-BR"));
     const maxCount = items.length ? counts[kind].get(items[0].id) || 0 : 0;
     for (const item of items) {
@@ -275,12 +278,59 @@ export function initOperationalFires(map, L) {
       count.textContent = data ? formatNumber.format(value) : "—";
       button.style.setProperty("--bar-width", `${maxCount ? 100 * value / maxCount : 0}%`);
       button.append(name, count);
-      button.addEventListener("click", () => {
-        if (kind === "estados") selectState(item.id, true);
-        else if (kind === "municipios") selectMunicipality(item.id, true);
-        else selectAreas(kind, new Set([item.id]));
-      });
+      button.addEventListener("click", (event) => selectAreaFromInteraction(kind, item.id, event.shiftKey));
       list.append(button);
+    }
+  }
+
+  function renderAnnual() {
+    const list = $("monthly-list");
+    list.replaceChildren();
+    if (!annualData) return;
+    const sensors = satellite.value === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite.value];
+    const values = annualData.months.map(({ satellites }) => sensors.reduce((sum, sensor) => {
+      const month = satellites[sensor];
+      if (selection.kind === "amazonia") return sum + month.total;
+      return sum + month[selection.kind].reduce((subtotal, [ids, count]) =>
+        subtotal + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
+    }, 0));
+    const max = Math.max(0, ...values);
+    const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" });
+    annualData.months.forEach(({ month }, index) => {
+      const row = document.createElement("div");
+      row.className = "monthly-row";
+      row.style.setProperty("--bar-width", `${max ? 100 * values[index] / max : 0}%`);
+      const name = document.createElement("span");
+      name.textContent = monthName.format(new Date(Date.UTC(annualData.year, month - 1, 1)));
+      const count = document.createElement("span");
+      count.textContent = formatNumber.format(values[index]);
+      row.append(name, count);
+      list.append(row);
+    });
+    $("monthly-status").textContent = `${annualData.year} · até ${formatTime.format(new Date(annualData.end_utc_inclusive))} UTC`;
+  }
+
+  async function loadAnnual() {
+    try {
+      const next = await fetchJSON("./data/live/focos_mensais.json");
+      const end = new Date(next.end_utc_inclusive);
+      if (!Number.isInteger(next.year) || Number.isNaN(end.getTime()) || end.getUTCFullYear() !== next.year ||
+          !Array.isArray(next.months) || next.months.length !== end.getUTCMonth() + 1 ||
+          next.months.some((month, index) => month.month !== index + 1 || ["NOAA-20", "NOAA-21"].some((sensor) => {
+            const stats = month.satellites?.[sensor];
+            return !stats || !Number.isSafeInteger(stats.total) || stats.total < 0 || areaKinds.some((kind) =>
+              !Array.isArray(stats[kind]) || stats[kind].some((group) => !Array.isArray(group) || group.length !== 2 ||
+                !Array.isArray(group[0]) || group[0].some((id) => typeof id !== "string") ||
+                !Number.isSafeInteger(group[1]) || group[1] <= 0) ||
+              stats[kind].reduce((sum, group) => sum + group[1], 0) !== stats.total);
+          }))) throw new Error("Formato da distribuição mensal inválido.");
+      if (next.year !== new Date().getUTCFullYear()) throw new Error("Dados do ano corrente ainda indisponíveis.");
+      annualData = next;
+      $("monthly-status").classList.remove("error");
+      renderAnnual();
+    } catch (error) {
+      $("monthly-status").classList.add("error");
+      $("monthly-status").textContent = `Não foi possível carregar a distribuição mensal: ${error.message}`;
     }
   }
 
@@ -310,6 +360,7 @@ export function initOperationalFires(map, L) {
       status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatTime.format(start)}–${formatTime.format(displayEnd)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(displayEnd)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada." : ""}`;
     }
     renderTerritory(counts, selectedEntries.length, sensorCounts);
+    renderAnnual();
     if (map.hasLayer(fireLayer)) fireLayer.schedule();
   }
 
@@ -359,7 +410,9 @@ export function initOperationalFires(map, L) {
         style: municipalityStyle,
         onEachFeature: (feature, layer) => layer.on("click", (event) => {
           L.DomEvent.stopPropagation(event.originalEvent);
-          if (!showPoint(event.containerPoint)) selectMunicipality(String(feature.properties.code_muni), true);
+          if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
+            selectAreaFromInteraction("municipios", String(feature.properties.code_muni), event.originalEvent.shiftKey);
+          }
         }),
       }).addTo(map);
       if (!municipalityLayer.getLayers().length) throw new Error("Nenhum limite municipal encontrado para os estados selecionados.");
@@ -410,6 +463,16 @@ export function initOperationalFires(map, L) {
     territoryStatus.classList.remove("error");
     setSelection("municipios", [id], item.nome);
     showMunicipalities(new Set([state.id]), version, new Set(zoom ? [id] : []));
+  }
+
+  function selectAreaFromInteraction(kind, id, additive) {
+    if (additive) {
+      const ids = new Set(selection.kind === kind ? selection.ids : []);
+      ids.add(id);
+      selectAreas(kind, ids);
+    } else if (kind === "estados") selectState(id, true);
+    else if (kind === "municipios") selectMunicipality(id, true);
+    else selectAreas(kind, new Set([id]));
   }
 
   function fitLayers(layers) {
@@ -481,7 +544,9 @@ export function initOperationalFires(map, L) {
         style: stateStyle,
         onEachFeature: (feature, layer) => layer.on("click", (event) => {
           L.DomEvent.stopPropagation(event.originalEvent);
-          if (!showPoint(event.containerPoint)) selectState(feature.properties.abbrev_state, true);
+          if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
+            selectAreaFromInteraction("estados", feature.properties.abbrev_state, event.originalEvent.shiftKey);
+          }
         }),
       }).addTo(map);
       territoryStatus.classList.remove("error");
@@ -554,6 +619,7 @@ export function initOperationalFires(map, L) {
   renderBreadcrumb();
   loadTerritories();
   load();
+  loadAnnual();
   return {
     setVisible(value) {
       visible = value;
