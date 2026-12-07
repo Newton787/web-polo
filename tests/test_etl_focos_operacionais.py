@@ -138,6 +138,11 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             self.assertEqual(sum(m["satellites"][sensor]["total"] for m in annual["months"] for sensor in ("NOAA-20", "NOAA-21")), 11)
             self.assertTrue((root / "live" / "limites_estados.geojson").is_file())
             self.assertTrue((root / "live" / "limites_municipios.geojson").is_file())
+            catalog = json.loads((root / "live" / "territorios_focos.json").read_text(encoding="utf-8"))
+            for kind in ("ucs", "tis"):
+                boundary = json.loads((root / "live" / f"limites_{kind}.geojson").read_text(encoding="utf-8"))
+                self.assertEqual({feature["properties"]["area_id"] for feature in boundary["features"]},
+                                 {item["id"] for item in catalog[kind]})
 
     def test_monthly_file_rejects_wrong_month(self):
         csv = b"id,lat,lon,satelite,data_hora_gmt\none,0,-54,NOAA-20,2026-10-01 06:00:00\n"

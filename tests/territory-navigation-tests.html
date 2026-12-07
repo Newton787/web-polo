@@ -8,7 +8,7 @@
   <select id="fires-satellite"><option value="ambos">Ambos</option><option value="NOAA-20">NOAA-20</option></select>
   <button id="fires-band-only" aria-pressed="false"></button>
   <button data-fire-window="12h"></button><button data-fire-window="24h"></button>
-  <p id="fires-status"></p><p id="territory-status"></p>
+  <p id="fires-status"></p><p id="territory-status"></p><p id="boundary-status" hidden></p>
   <span id="territory-total"></span><span id="territory-sensors"></span>
   <span id="map-place"></span><span id="map-description"></span>
   <h3 id="territory-list-title"></h3><div id="territory-list"></div>
@@ -24,8 +24,9 @@
         { id: "2", nome: "Gurupá", uf: "PA" },
         { id: "3", nome: "Barão de Melgaço", uf: "MT" },
         { id: "9", nome: "Sem focos", uf: "PA" },
+        { id: "11", nome: "Manaus", uf: "AM" },
       ],
-      ucs: [{ id: "4", nome: "Parque" }, { id: "6", nome: "Reserva" }, { id: "8", nome: "Área menor" }],
+      ucs: [{ id: "4", nome: "Parque" }, { id: "6", nome: "Reserva" }, { id: "8", nome: "Área menor" }, { id: "10", nome: "Sem focos" }],
       tis: [{ id: "5", nome: "Terra indígena" }, { id: "7", nome: "Outra terra" }],
     };
     const states = {
@@ -36,6 +37,16 @@
       type: "FeatureCollection",
       features: catalog.municipios.map((item) => ({ properties: { abbrev_state: item.uf, code_muni: item.id } })),
     };
+    const boundaries = Object.fromEntries(["ucs", "tis"].map((kind) => [kind, {
+      type: "FeatureCollection",
+      features: catalog[kind].map((item) => ({
+        type: "Feature", properties: { area_id: item.id },
+        geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] },
+      })),
+    }]));
+    let failTi = true;
+    let holdTi = false;
+    let releaseTi;
     const fires = {
       type: "FeatureCollection",
       metadata: { count: 4, start_utc_exclusive: "2026-01-01T00:00:00Z", end_utc_inclusive: "2026-01-08T00:00:00Z" },
@@ -71,6 +82,12 @@
       else if (path.includes("territorios_focos")) payload = catalog;
       else if (path.includes("limites_estados")) payload = states;
       else if (path.includes("limites_municipios")) payload = municipalities;
+      else if (path.includes("limites_ucs")) payload = boundaries.ucs;
+      else if (path.includes("limites_tis")) {
+        if (failTi) { failTi = false; return { ok: false, status: 503 }; }
+        if (holdTi) { holdTi = false; await new Promise((resolve) => { releaseTi = resolve; }); }
+        payload = boundaries.tis;
+      }
       else if (path.includes("focos_12h") || path.includes("focos_24h")) {
         const hours = path.includes("12h") ? 12 : 24;
         const start = new Date(Date.parse(fires.metadata.end_utc_inclusive) - hours * 3600000).toISOString();
@@ -81,13 +98,14 @@
     };
 
     const layers = new Set();
+    const fitted = [];
     const map = {
       createPane: () => ({ style: {} }),
       getPanes: () => ({ overlayPane: document.getElementById("overlay") }),
       on() {}, off() {}, getSize: () => ({ x: 1, y: 1 }),
       containerPointToLayerPoint: () => [0, 0],
       getBounds: () => ({ pad() { return this; }, contains: () => false }),
-      getZoom: () => 3, fitBounds() {},
+      getZoom: () => 3, fitBounds(bounds) { fitted.push(bounds); },
       hasLayer: (layer) => layers.has(layer),
       removeLayer(layer) { layers.delete(layer); if (layer.onRemove) layer.onRemove(this); },
     };
@@ -110,7 +128,7 @@
           addTo() { layers.add(this); return this; },
           getLayers: () => children,
           getBounds: () => [[0, 0], [1, 1]],
-          setStyle() {},
+          setStyle(style) { for (const child of children) child.style = style(child.feature); },
         };
       },
     };
@@ -154,6 +172,19 @@
       stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT").click({ originalEvent: { shiftKey: true } });
       assert(total() === "4" && path.textContent.includes("2 estados"), "Shift + clique no mapa deve adicionar outro estado.");
       assert(document.getElementById("territory-list").childElementCount === 2, "Lista deve omitir estados não selecionados.");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const currentMunicipalities = () => [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) => child.feature.properties.code_muni));
+      assert(currentMunicipalities().getLayers().length === 4, "Mapa deve mostrar municípios dos dois estados selecionados.");
+      currentMunicipalities().getLayers().find((child) => child.feature.properties.code_muni === "1").click({ originalEvent: { shiftKey: false } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(currentMunicipalities().getLayers().some((child) => child.feature.properties.code_muni === "3"), "Selecionar município deve manter municípios do outro estado.");
+      clickText(path, "Melgaço");
+      assert(menu.textContent.includes("Barão de Melgaço") && !menu.textContent.includes("Manaus"), "Menu municipal deve respeitar os estados selecionados.");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      currentMunicipalities().getLayers().find((child) => child.feature.properties.code_muni === "3").click({ originalEvent: { shiftKey: true } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "3" && path.textContent.includes("2 municípios"), "Shift + clique deve combinar municípios de estados diferentes.");
+      assert(currentMunicipalities().getLayers().length === 4, "Seleção municipal não deve esconder outros municípios dos estados escolhidos.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Estados");
       assert(!menu.hidden, "O submenu não deve fechar ao escolher uma categoria.");
@@ -190,8 +221,14 @@
       controller.setVisible(true);
       clickText(path, "Amazônia Legal");
       clickText(menu, "Unidades de conservação");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const currentBoundary = (kind) => [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) =>
+        boundaries[kind].features.includes(child.feature)));
+      assert(currentBoundary("ucs")?.getLayers().length === 4, "Abrir UCs deve mostrar todos os seus limites.");
       check("Parque (4)");
-      check("Reserva (6)");
+      currentBoundary("ucs").getLayers().find((item) => item.feature.properties.area_id === "6").click({ originalEvent: { shiftKey: true } });
+      assert(total() === "3" && path.textContent.includes("2 unidades de conservação"), "Shift no mapa deve incluir a seleção preparada no menu.");
+      clickText(path, "2 unidades de conservação");
       check("Área menor (8)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre UCs deve ser contado uma única vez.");
@@ -207,8 +244,32 @@
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).click();
       assert(total() === "2", "Seleção pela linha da UC deve funcionar.");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(currentBoundary("ucs").getLayers().length === 4 && currentBoundary("ucs").getLayers().find((item) => item.feature.properties.area_id === "4").style.weight === 2, "Todos os limites devem permanecer visíveis, com destaque para a seleção.");
+      const fitCount = fitted.length;
+      currentBoundary("ucs").getLayers().find((item) => item.feature.properties.area_id === "10").click({ originalEvent: { shiftKey: false } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "0" && fitted.length > fitCount, "UC sem focos deve ser selecionável e enquadrada por seu limite.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Terras indígenas");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(document.getElementById("boundary-status").classList.contains("error"), "Falha ao carregar limites deve ser informada.");
+      clickText(menu, "‹ Tipos de território");
+      holdTi = true;
+      clickText(menu, "Terras indígenas");
+      clickText(menu, "‹ Tipos de território");
+      releaseTi();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(currentBoundary("ucs") && !currentBoundary("tis"), "Resposta atrasada não deve substituir a camada ativa.");
+      clickText(menu, "Terras indígenas");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(currentBoundary("tis")?.getLayers().length === 2 && !currentBoundary("ucs"), "Prévia de TIs deve substituir limites de UCs.");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(currentBoundary("ucs") && !currentBoundary("tis"), "Cancelar a prévia deve restaurar os limites da seleção ativa.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Terras indígenas");
+      await new Promise((resolve) => setTimeout(resolve, 0));
       assert(menu.querySelectorAll('input[type="checkbox"]:checked').length === 0, "Troca de tipo não deve misturar seleções.");
       check("Terra indígena (5)");
       check("Outra terra (7)");

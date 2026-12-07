@@ -267,6 +267,24 @@ def enrich(records, boundary, layers):
     return features
 
 
+def export_boundaries(territory, layers, catalog, output_dir):
+    for kind, fields in (
+        ("estados", ("name_state", "abbrev_state")),
+        ("municipios", ("code_muni", "name_muni", "abbrev_state")),
+        ("ucs", ("area_id",)),
+        ("tis", ("area_id",)),
+    ):
+        frame = layers[kind] if kind in ("ucs", "tis") else gpd.read_file(territory, layer=TERRITORY_LAYERS[kind]).to_crs("EPSG:5880")
+        web, _ = web_layer(frame, fields, 100)
+        path = output_dir / f"limites_{kind}.geojson"
+        web.to_file(path, driver="GeoJSON", COORDINATE_PRECISION=6)
+        check = gpd.read_file(path)
+        if len(check) != len(web) or check.geometry.isna().any() or check.geometry.is_empty.any() or not check.geometry.is_valid.all():
+            raise ValueError(f"Limites de {kind} inválidos após serialização.")
+        if kind in ("ucs", "tis") and set(check["area_id"]) != {item["id"] for item in catalog[kind]}:
+            raise ValueError(f"Limites de {kind} não correspondem ao catálogo.")
+
+
 def run(territory, output_dir, end):
     if end.tzinfo is None or end.utcoffset() != timedelta(0) or end.second or end.microsecond or end.minute % 10:
         raise ValueError("O instante final deve ser UTC e alinhado a 10 minutos.")
@@ -325,17 +343,7 @@ def run(territory, output_dir, end):
     annual = annual_product(annual_counts, end, annual_urls + older_urls + daily_urls + recent_urls)
     (output_dir / "focos_mensais.json").write_text(json.dumps(annual, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     (output_dir / "territorios_focos.json").write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-    for kind, fields in (
-        ("estados", ("name_state", "abbrev_state")),
-        ("municipios", ("code_muni", "name_muni", "abbrev_state")),
-    ):
-        frame = gpd.read_file(territory, layer=TERRITORY_LAYERS[kind]).to_crs("EPSG:5880")
-        web, _ = web_layer(frame, fields, 100)
-        path = output_dir / f"limites_{kind}.geojson"
-        web.to_file(path, driver="GeoJSON", COORDINATE_PRECISION=6)
-        check = gpd.read_file(path)
-        if len(check) != len(web) or check.geometry.isna().any() or check.geometry.is_empty.any() or not check.geometry.is_valid.all():
-            raise ValueError(f"Limites de {kind} inválidos após serialização.")
+    export_boundaries(territory, layers, catalog, output_dir)
 
 
 def export_operational_territory(source, destination):
