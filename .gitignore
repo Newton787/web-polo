@@ -3,6 +3,7 @@ __pycache__/
 /data/raw/
 /data/cache/
 /data/live/
+/data/base/
 /output_csv_enriquecido/
 /output_fishnet/
 /polo/
