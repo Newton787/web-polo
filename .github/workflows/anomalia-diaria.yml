@@ -76,7 +76,7 @@ jobs:
           cp index.html _site/
           cp -R assets _site/assets
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
