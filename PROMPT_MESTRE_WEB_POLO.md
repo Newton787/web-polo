@@ -1,0 +1,168 @@
+# PROMPT MESTRE — WEB POLO (VS CODE + GITHUB COPILOT AGENT MODE)
+
+Atue como um Engenheiro de Software Sênior especialista em WebGIS, Sensoriamento Remoto, Python Geoespacial (GeoPandas + Google Earth Engine) e Arquitetura PWA Serverless.
+
+Seu objetivo é evoluir o plugin de QGIS "POLO" para o **Web POLO**: uma plataforma WebGIS responsiva, Dark Mode nativo e instalável como PWA, destinada a pesquisa/educação sem monetização, hospedada como site estático no **GitHub Pages (`github.io`)** e alimentada por pipelines automatizados em Python no **GitHub Actions**. Inspecione os arquivos efetivamente disponíveis no workspace; não presuma que referências citadas neste documento estejam presentes.
+
+---
+
+## 1. REGRAS ARQUITETURAIS INEGOCIÁVEIS
+
+1. **Recorte Territorial — Amazônia Legal Integral:**
+   - Utilizar o limite da **Amazônia Legal** contemplando **todos os 9 estados integralmente** (`AC`, `AM`, `AP`, `MA`, `MT`, `PA`, `RO`, `RR`, `TO`), **sem** recortar por limite de bioma, para preservar a integridade territorial de municípios em estados de transição (como MT, TO e MA).
+2. **Padrão Métrico Global (`EPSG:5880`):**
+   - **TODOS os cálculos espaciais e métricos** (estimativa de densidade de Kernel, raios de busca, buffers, áreas em hectares `area_ha` de polígonos `CORE`/`CORE24`, distâncias e grade hexagonal de 5 km) devem ser executados obrigatoriamente em **`EPSG:5880` (SIRGAS 2000 / Brazil Polyconic)**, evitando cálculos em graus decimais ao atravessar todos os fusos da Amazônia Legal (18S a 23S).
+   - `EPSG:5880` não é uma projeção equivalente e não elimina toda distorção de área. Documentar essa limitação e validar áreas contra uma referência geodésica/equivalente antes de apresentá-las como medidas precisas.
+   - Reprojetar para **`EPSG:4326`** exclusivamente na etapa final de serialização dos arquivos `.geojson` para o navegador.
+3. **Focos de calor — ingestão INPE BDQueimadas e sensores controlados:**
+   - Usar os CSVs públicos do **INPE BDQueimadas** como fonte de ingestão. Os arquivos podem conter vários sensores; filtrar explicitamente o sensor em cada produto, sem misturar detecções de satélites diferentes por padrão.
+   - Para focos operacionais, usar somente **NOAA-20** e **NOAA-21**. Usar fusão NOAA-20 + NOAA-21 nas camadas de focos, Áreas Prioritárias (7d) e Situações Críticas (6h). Não usar outros sensores do CSV nesses produtos.
+   - **Série histórica de referência:** usar `NPP-375` (Suomi-NPP) até **2018-12-31** e `NOAA-20` a partir de **2019-01-01**. A mudança foi aprovada após verificar que o CSV de 2018 não contém NOAA-20 e que o de 2019 contém registros desse sensor em todos os meses; isso não comprova cobertura diária completa. Não incluir NOAA-21 nesta série. Converter `DataHora` de UTC/GMT para `America/Manaus` e considerar somente passagens entre **10:00 inclusiva e 22:00 exclusiva**. Preservar a identificação da época/sensor e documentar a transição; não substituir silenciosamente datas sem dados por outro sensor.
+   - Preservar o identificador original `Satelite` para auditoria. Tratar `NPP-375D` como código distinto; não o incorporar à série de referência sem validação do produto e de sua janela horária.
+   - Não consultar FIRMS/NASA para os focos. O schema do BDQueimadas não contém `confidence`; não inventar nem derivar esse atributo. O `FRP` pode estar ausente, especialmente nos arquivos de 10 minutos, e deve permanecer `null`.
+4. **Remoção de Colunas Legadas (`Fishnet`):**
+   - No pipeline da grade hexagonal (`etl_fishnet_anomalia.py`), **REMOVER completamente** qualquer referência, filtro ou validação das colunas `R_lapsetime`, `Lapsetime` e `CLUSTER_ID`. Normalizar o schema do BDQueimadas (`DataHora`, `Satelite`, `FRP`, `Latitude`, `Longitude` e demais atributos disponíveis) sem descartar a proveniência do sensor.
+5. **Caminhos Estritamente Relativos para GitHub Pages (`github.io`):**
+   - Como o site será publicado em `https://<usuario>.github.io/<repositorio>/`, **TODOS os caminhos** em `index.html`, CSS, JS (`fetch(...)`), `manifest.json` e `service-worker.js` devem ser estritamente relativos (`./data/...`, `./assets/...`, `./manifest.json`). **NUNCA** iniciar caminhos com `/` absoluto.
+
+---
+
+## 2. ESTRUTURA DE DIRETÓRIOS DO REPOSITÓRIO
+
+```text
+/
+├── index.html
+├── manifest.json
+├── service-worker.js
+├── ARCHITECTURE.md
+├── DEPLOY_GITHUB_PAGES.md
+├── assets/
+│   ├── css/
+│   │   └── style.css
+│   ├── img/
+│   │   ├── icon.png
+│   │   └── LOGO.png
+│   └── js/
+│       ├── map.js
+│       ├── layers.js
+│       ├── goes_player.js
+│       ├── atmosphere.js
+│       ├── charts.js
+│       ├── drilldown_ui.js
+│       ├── geopdf_export.js
+│       └── timezone.js
+├── data/
+│   ├── raw/                  # Entradas locais; não versionar GeoPackages/CSVs brutos grandes
+│   ├── base/                 # Camadas vetoriais simplificadas (< 4 MB total) geradas por prepare_base_layers.py
+│   └── live/                 # Saídas leves dos GitHub Actions (GeoJSON, JSON, WebP) + pasta goes19/
+├── scripts/
+│   ├── prepare_base_layers.py
+│   ├── etl_polo.py
+│   ├── etl_fishnet_anomalia.py
+│   ├── etl_caminhos_fumaca.py
+│   ├── etl_goes19.py
+│   └── requirements.txt
+└── .github/
+    └── workflows/
+        ├── update_polo_main.yml
+        └── update_goes19_loop.yml
+```
+
+---
+
+## 3. CONTRATOS DE DADOS (SCHEMAS ENTRE BACK-END E FRONT-END)
+
+Garanta rigorosa consistência de chaves entre os scripts Python e os módulos JavaScript:
+
+1. **`data/live/focos_7d.geojson` e `data/live/focos_24h.geojson` (`EPSG:4326`):**
+   - `properties`: `id`, `satellite` (`NOAA-20` | `NOAA-21`), `source_satellite` (rótulo original INPE), `acq_datetime_utc` (ISO 8601), `janela` (`6h` | `24h` | `7d`), `frp` (ou `null`), `risco_fogo` (ou `null`), `dia_sem_chuva` (ou `null`), `precipitacao_mm` (ou `null`), `cd_uf`, `uf`, `cd_mun`, `municipio`, `uc_nome` (ou `null`), `uc_esfera` (`Federal` | `Estadual` | `Municipal` | `null`), `ti_nome` (ou `null`), `jurisdicao` (`UC Federal` | `UC Estadual` | `UC Municipal` | `Terra Indígena` | `Fora de Áreas Protegidas`). Não incluir `confidence`.
+2. **`data/live/areas_prioritarias.geojson` e `data/live/situacoes_6h.geojson` (`EPSG:4326`):**
+   - `properties`: `id`, `tipo` (`AREA_PRIORITARIA_7D` | `SITUACAO_CRITICA_6H`), `score_max`, `nfocos`, `area_ha` (calculada em `EPSG:5880`), `lat_dms`, `lon_dms`, `lat`, `lon`, `uf`, `municipio`, `jurisdicao_predominante`.
+3. **`data/live/anomalia_hex_5km.geojson` (`EPSG:4326`):**
+   - `properties`: `hex_id` (`q_r`), `uf`, `municipio`, `uso_predominante`, `fundiario_predominante`, `focos_atual_noaa20`, `media_10a_ref`, `sensor_ref_periodo`, `baseline_years_count`, `baseline_years`, `baseline_missing_years`, `desvio_abs`, `desvio_pct`, `pm25_dias_acima_15`, `pm25_max_dias_consecutivos`, `pm25_sampling_method` (`centroide`) e `pm25_source_scale_m` (resolução nativa). Campos territoriais/fundiários e de PM2.5 ficam nulos até suas etapas de enriquecimento correspondentes.
+   - Manter o fishnet e todos os produtos derivados na dimensão de 5 km. Para PM2.5, amostrar o valor CAMS no centroide de cada hexágono e associá-lo ao polígono; não calcular média zonal por hexágono. Pixels CAMS podem cobrir vários centroides: não apresentar essa amostragem como resolução observacional de 5 km.
+4. **`data/live/estatisticas_hibridas.json`:**
+   - Hierarquia indexada por `amazonia_legal`, `estados[CD_UF]` e `municipios[CD_MUN]`, contendo:
+     - `monitor_fogo_area_queimada_ha`: série histórica mensal plurianual (API MapBiomas Monitor do Fogo) + rankings (`pior_mes`, `pior_ano`, `acumulado_anual`);
+     - `viirs_serie_referencia`: contagem mensal (`Jan`–`Dez`) e diária do ano corrente, com `NPP-375` até 2018 e `NOAA-20` desde 2019, somente no intervalo local 10:00–22:00; incluir metadados da época/sensor e não inserir NOAA-21 nesta série;
+     - `distribuicao_esferas`: contagem e percentual de focos (`7d`, `24h`, `6h` e acumulado anual) segmentados obrigatoriamente em `UC Federal`, `UC Estadual`, `UC Municipal`, `Terra Indígena` e `Fora de Áreas Protegidas`, além de `top_ucs` e `top_tis` no recorte.
+5. **`data/live/caminhos_fumaca_manifest.json`:**
+   - `{ "updated_utc": "...", "bounds": [[south, west], [north, east]], "layers": { "3d": "./data/live/caminhos_fumaca_3d.webp", "7d": "./data/live/caminhos_fumaca_7d.webp" }, "palette": [...], "min_pct": 5, "max_pct": 50 }`.
+6. **`data/live/goes19_manifest.json`:**
+   - `{ "updated_utc": "...", "bounds": [[south, west], [north, east]], "windows": { "3h": [{ "timestamp_utc": "...", "ch07": "./data/live/goes19/...", "ch13": "...", "rgb": "..." }], "72h": [...] } }`.
+
+---
+
+## 4. ESPECIFICAÇÃO DOS PIPELINES PYTHON E GITHUB ACTIONS
+
+### A. Pré-Processamento da Base Territorial (`scripts/prepare_base_layers.py`)
+- Aceitar as quatro fontes separadas em `data/raw/` (`estados.gpkg`, `municipios.gpkg`, `unidades_conservacao.gpkg`, `terras_indigenas.gpkg`) ou um único GeoPackage com camadas equivalentes. Verificar CRS, campos, geometrias vazias/inválidas e a abrangência antes de processar.
+- Confirmar as nove UFs (`AC`, `AM`, `AP`, `MA`, `MT`, `PA`, `RO`, `RR`, `TO`) na camada `estados`; dissolvê-las para formar o limite da Amazônia Legal e recortar municípios, UCs e TIs por esse limite. Preservar a esfera administrativa das UCs (`Federal`, `Estadual`, `Municipal`).
+- Para as fontes entregues em `EPSG:4674`, manter o original em `data/raw/` e reprojetar as cópias de trabalho conforme a operação; simplificar apenas as saídas web e salvar `estados.geojson`, `municipios.geojson`, `ucs.geojson` e `tis.geojson` em `EPSG:4326`.
+
+### B. Workflow Principal (`update_polo_main.yml`)
+- **Cron:** **`30 8 * * *`** (08:30 UTC / 04:30 AMT) e **`0 20 * * *`** (20:00 UTC / 16:00 AMT) + `workflow_dispatch`.
+- **Autenticação GEE:** Ler opcionalmente o secret `GEE_SERVICE_ACCOUNT_JSON` (`ee.ServiceAccountCredentials`). Se a autenticação ou uma fonte estiver indisponível, sinalizar a camada como indisponível; nunca publicar valores sintéticos como se fossem resultados reais.
+
+1. **`scripts/etl_polo.py`:**
+   - Ingerir os dados públicos do INPE BDQueimadas: usar os arquivos de 10 minutos para a janela recente de 6h e os arquivos diários para as janelas de 24h e 7d. Se a interface de obtenção oferecer filtro espacial, solicitar apenas a área coberta pelo GeoPackage; caso contrário, processar os CSVs em chunks e aplicar imediatamente o filtro pelo retângulo envolvente e depois pelo polígono exato, antes de persistir qualquer dado derivado. Filtrar a lista permitida de satélites NOAA-20/21 nos produtos operacionais. Os arquivos de 10 minutos podem não trazer FRP; nesse caso manter `frp: null`. Não solicitar nem fabricar `confidence`.
+   - Para estatística histórica/anomalia, filtrar `NPP-375` até 2018-12-31 e NOAA-20 desde 2019-01-01. Aplicar a janela local 10:00–22:00 em `America/Manaus` após converter `DataHora` de UTC/GMT. Validar cobertura diária e registrar lacunas sem substituir sensores silenciosamente.
+   - Processar os arquivos anuais grandes em chunks, recortar para a Amazônia Legal antes de gerar saídas e manter os CSVs brutos fora do repositório público. Não fazer upload do arquivo anual de centenas de MB ao GitHub.
+   - Reprojetar focos e camadas territoriais para **`EPSG:5880`**, executar `sjoin` com Amazônia Legal, Municípios, UCs (preservando `UC_Esfera`: `Federal`, `Estadual`, `Municipal`) e TIs.
+   - **Áreas Prioritárias (7d, NOAA-20 + NOAA-21 em `EPSG:5880`):** Kernel (`RADIUS_M ≈ 22000` m, `PIXEL_SIZE_M ≈ 850` m), isolinhas `SCORE` (intervalo `0.5`), limiar dinâmico `SCORE > mean*(mean/median)` (ou `>= 30`), poligonização (`CORE`), área em hectares (`EPSG:5880`), centroide DMS e filtro `NFocos > 25`.
+   - **Situações Críticas (últimas 6h, NOAA-20 + NOAA-21 em `EPSG:5880`):** Kernel fino (`RADIUS_M ≈ 2200` m, `PIXEL_SIZE_M ≈ 275` m), limiar dinâmico, poligonização (`CORE24`), área em hectares (`EPSG:5880`), centroide DMS e filtro `NFocos >= 5`.
+   - **Estatísticas Híbridas (`estatisticas_hibridas.json`):** Consultar API pública do **MapBiomas Monitor do Fogo** (`https://plataforma.monitorfogo.mapbiomas.org/api/`) para área queimada mensal (ha) com cache local de segurança; calcular a série de referência com `NPP-375` até 2018 e NOAA-20 desde 2019, no intervalo local 10:00–22:00, sem NOAA-21; agregar distribuição por esferas (`UC Federal`, `UC Estadual`, `UC Municipal`, `Terra Indígena`, `Fora de Áreas Protegidas`) em todos os níveis (Amazônia Legal, Estado e Município).
+
+2. **`scripts/etl_fishnet_anomalia.py`:**
+   - Ingerir os CSVs BDQueimadas pelos cabeçalhos reais (`DataHora`, `Satelite`, `Latitude`, `Longitude`); não exigir nem propagar campos legados DBSCAN como `R_lapsetime`, `Lapsetime` ou `CLUSTER_ID`. Processar em chunks, aplicar primeiro um filtro espacial barato pelo bounding box e depois a inclusão exata no polígono do GeoPackage; gravar somente produtos recortados/agregados e manter os arquivos-fonte fora do repositório. Quando a fonte permitir consulta espacial prévia, preferir esse filtro para reduzir o volume transferido.
+   - Exigir nomes de arquivo que declarem o intervalo UTC inclusivo (`AAAA-MM-DD_AAAA-MM-DD`) e rejeitar intervalos sobrepostos para evitar dupla contagem. Confirmar se o intervalo declarado cobre as datas UTC necessárias à janela local antes de considerar um período completo; documentar que essa checagem não comprova disponibilidade diária dentro do arquivo.
+   - Gerar a grade axial em **`EPSG:5880`**, com `RADIUS = 2500.0` m e hexágonos completos de 5 km. Contabilizar apenas os focos que caem dentro do território, sem deformar os polígonos hexagonais na borda. A camada territorial deve ser fornecida como polígono da Amazônia Legal ou GeoPackage com camada `estados` e coluna de UF/código.
+   - **Anomalia de Focos:** Comparar o período local informado para o ano-alvo com o mesmo intervalo de calendário nos dez anos anteriores. Usar `NPP-375` até 2018 e NOAA-20 desde 2019, das 10:00 inclusiva às 22:00 exclusiva em `America/Manaus`; não incluir NOAA-21. Usar somente anos com cobertura declarada completa, informar `baseline_years_count` e listar anos ausentes; não contar lacunas como zero nem dividir por dez quando faltarem anos. Se não houver ano completo, deixar média e anomalia nulas.
+   - Para atualização incremental, manter contagens por data local e hexágono, com fontes auditáveis e sem sobreposição UTC; publicar janelas fixas de **1, 3, 7, 15 e 30 dias** completos. Disponibilizar a geometria uma vez e os valores por janela separadamente; não enviar os CSVs brutos ao repositório. A base agregada deverá ser persistida nas Releases públicas do GitHub após validação de tamanho e configuração do repositório.
+   - A implementação incremental usa `scripts/incremental_fishnet.py` e `scripts/fetch_bdqueimadas_daily.py`. A geometria é exportada uma vez em `anomalia_hex_5km_grid.geojson`; cada JSON de período informa `fields`, `default_values` e `values_by_hex_id`. Valores ausentes no mapa usam explicitamente `default_values`; referências históricas e lacunas estão nos metadados de cada JSON.
+   - O workflow `.github/workflows/anomalia-diaria.yml` é agendado para 12:00 UTC e só funciona após publicar uma release inicial pública `polo-data-*` como mais recente, com `fishnet_diario.sqlite.gz` e `territory.gpkg` (limite dissolvido derivado em EPSG:5880). Ele baixa apenas dias UTC encerrados, revalida os três dias diários mais recentes, usa como fim local a data UTC atual menos dois dias e publica uma release completa por execução. Releases antigas não são removidas automaticamente; definir uma política de retenção antes de acumular muitas versões. O workflow requer permissão de escrita em conteúdo e uma execução manual de verificação.
+   - O último dia de um CSV acumulado potencialmente parcial deve ser excluído ao inicializar a base (`import --trim-final-utc-day`) e depois substituído pelo arquivo diário fechado oficial. O INPE mantém apenas um histórico limitado de arquivos diários; se houver atraso além da retenção ou resposta inválida, a atualização deve falhar e exigir reposição, nunca preencher lacunas como zero. Cobertura por nome de arquivo não comprova disponibilidade diária do sensor e não dispensa auditoria de lacunas dentro dos arquivos.
+   - **Exposição a PM2.5 (etapa separada):** Manter a grade de 5 km. Para cada imagem diária CAMS (`ECMWF/CAMS/NRT`), consultar o valor no centroide dos hexágonos usando amostragem de pontos em lote; **não** executar média zonal (`mean`) por polígono nem chamadas client-side individuais por hexágono. Usar projeção/escala nativas do raster e registrar `pm25_sampling_method: centroide` e a escala de origem (~44,5 km). Calcular `pm25_dias_acima_15` e `pm25_max_dias_consecutivos` sobre essa série. Não apresentar o produto como medição de 5 km nem avaliação de conformidade legal.
+
+3. **`scripts/etl_caminhos_fumaca.py`:**
+   - Replicar `CAMS_smoke_caminhos_pyqgis_gee.py` no GEE para duas janelas móveis (**3 dias** e **7 dias**): `ECMWF/CAMS/NRT` (`model_forecast_hour < 12`, `STEP_H = 3` h), soma `organic_matter_aerosol_optical_depth_at_550nm_surface` + `black_carbon_aerosol_optical_depth_at_550nm_surface`, reamostragem `bicubic` + gaussiana (`radius=1, sigma=0.5`), subtração da mediana (`USAR_EXCESSO = True`), frequência percentual acima de `0.15`, transparência `< 5%` e paleta espectral. A resolução de saída não deve ser apresentada como resolução nativa nem como trajetória observada de fumaça. Exportar `caminhos_fumaca_3d.webp` e `caminhos_fumaca_7d.webp`.
+
+### C. Workflow Geoestacionário GOES-19 (`update_goes19_loop.yml`)
+- **Cron:** **`*/15 * * * *`** + `workflow_dispatch` (bucket público AWS S3 `noaa-goes19`, sem credenciais).
+- **`scripts/etl_goes19.py`:** Recortar para Amazônia Legal e exportar imagens **WebP** leves (~60–90 KB) para 3 produtos independentes: **Canal 7 (3,9 µm — anomalia térmica vespertina 15h–18h)**, **Banda 13 (10,3 µm — temperatura de topo de nuvem, não precipitação direta)** e **Falso RGB (nuvens/fumaça)**, mantendo duas janelas deslizantes (`< 20 MB` total): **`3h`** (passos de 10 min, 18 frames/produto) e **`72h`** (passos de 1h, 72 frames/produto).
+
+---
+
+## 5. FRONT-END WEBGIS, UX HÍBRIDA E EXPORTAÇÃO GEOPDF
+
+1. **Identidade Visual & PWA:**
+   - **Dark Mode Nativo** em toda a interface, gráficos e mapa base (CartoDB Dark Matter / Esri Dark Gray + satélite).
+   - `manifest.json` e `service-worker.js` configurados com `./assets/img/icon.png` e `./assets/img/LOGO.png`.
+2. **Fuso Horário Dinâmico (`assets/js/timezone.js`):**
+   - Detectar automaticamente o fuso do dispositivo (`Intl.DateTimeFormat().resolvedOptions().timeZone`, sincronizável com GPS e fallback `America/Manaus`) e exibir **UTC + Horário Local convertido** em todos os timestamps.
+3. **Navegação Híbrida & Drill-Down Hierárquico (`assets/js/drilldown_ui.js`):**
+   - **Smartphone:** Barra fixa inferior (`Mapa`, `Análises & Histórico`, `Exportar GeoPDF`). Na aba `Mapa` (100% tela), tocar em um **Estado** (ex: Amazonas ou Mato Grosso) destaca o polígono, aplica `fitBounds` e sobe a **mini gaveta inferior (*Bottom Sheet* recolhido)** com os KPIs estaduais e a segmentação por esferas (**UC Federal, UC Estadual, UC Municipal, TI e Fora de APs**). Tocar em um **Município** (ex: Manaus), **UC**, **TI**, **Hexágono 5 km** ou **Área Prioritária** atualiza a mini gaveta instantaneamente. Arrastar a gaveta para cima abre o painel analítico completo contextualizado no recorte ativo. Incluir *breadcrumb* para subir de nível (`Amazônia Legal` ← `Estado` ← `Município`).
+   - **Desktop:** Mapa principal + painel lateral retrátil sincronizado com a mesma hierarquia.
+4. **Gerenciador de Camadas Independentes (Toggle + Opacidade):**
+   - **Focos VIIRS:** Filtro por satélite (`NOAA-20`, `NOAA-21`, `Ambos`), janela (`6h`, `24h`, `7d`) e jurisdição (`UC Federal`, `UC Estadual`, `UC Municipal`, `TI`, `Fora de APs`).
+   - **Áreas Prioritárias (7d) & Situações Críticas (6h):** Polígonos `CORE`/`CORE24` clicáveis com lista de acesso rápido.
+   - **Grade Hexagonal 5 km (Fishnet):** Seletor de métrica: *(1) Anomalia da série de referência NPP-375/NOAA-20*, *(2) Dias com PM2.5 no centroide acima do limiar configurado* e *(3) Máximo de dias consecutivos acima do limiar no centroide*. Exibir a resolução nativa do CAMS e uma nota de que o indicador não é medição em escala de 5 km nem avaliação de conformidade.
+   - **Caminhos da Fumaça (CAMS OM+BC):** Toggle próprio com seletor **`3 dias`** / **`7 dias`**.
+   - **GOES-19:** Toggles independentes para **Canal 7**, **Banda 13 (temperatura de topo de nuvem; não é precipitação direta)** e **Falso RGB** + player flutuante com seletor **`3h (10 min)`** / **`72h (1h)`**, **Play/Pause**, velocidade (`1x`, `2x`, `4x`) e *lazy loading*.
+   - **Atmosfera e Meteorologia:** Camada PM2.5 do CAMS identificada como produto modelado, além de campo de ventos e variáveis meteorológicas do Open-Meteo.
+   - **Limites Territoriais:** Estados, Municípios, UCs (estilizadas por esfera: Federal, Estadual, Municipal) e TIs.
+5. **Exportação Obrigatória de GeoPDF (`assets/js/geopdf_export.js`):**
+   - Gerar **Boletim Cartográfico GeoPDF** diretamente no navegador com dicionário **ISO 32000 / OGC GeoPDF (`VP` / `Measure` / `GPTS` / `LPTS`)** compatível com QGIS e Avenza Maps, incluindo: mapa atual georreferenciado, cabeçalho `./assets/img/LOGO.png`, recorte ativo, data/hora local e UTC, legenda das camadas ativas e tabela completa com focos segmentados por esfera administrativa, desvios hexagonais, indicadores PM2.5 amostrados no centroide e área queimada (Monitor do Fogo). Identificar o limiar e não apresentar o produto CAMS como medição de 5 km ou avaliação de conformidade.
+
+---
+
+## 6. PLANO DE EXECUÇÃO SEQUENCIAL NO VSCODE (4 FASES)
+
+Execute de forma organizada e completa sem deixar arquivos incompletos ou *placeholders*:
+
+- **Fase 1 — Inspeção & Scaffolding:** Inspecione apenas os arquivos legados que realmente existem (`POLO.py`, `Fishnet.py`, `CAMS_smoke_caminhos_pyqgis_gee.py`, `Count_consecutivedays_map.js`, `icon.png`, `LOGO.png`). Crie a estrutura de pastas. Não fabrique dados geográficos ou observações de fallback: quando as camadas reais ainda não existirem, a interface deve indicar claramente que os dados estão indisponíveis e listar os insumos necessários. Não versionar o CSV anual de 633 MB nem GeoPackages brutos grandes.
+- **Fase 2 — Back-end Geoespacial (`EPSG:5880`) & Workflows:** Implemente `prepare_base_layers.py`, `etl_polo.py`, `etl_fishnet_anomalia.py`, `etl_caminhos_fumaca.py`, `etl_goes19.py`, `requirements.txt` e os dois workflows em `.github/workflows/`.
+- **Fase 3 — Front-end WebGIS, PWA & GeoPDF:** Implemente `index.html`, `manifest.json`, `service-worker.js`, `assets/css/style.css` e todos os 8 módulos JS em `assets/js/`, validando que 100% dos caminhos são relativos (`./`).
+- **Fase 4 — Documentação & Publicação no GitHub (`github.io`):**
+  1. Gere `ARCHITECTURE.md` e o guia passo a passo completo **`DEPLOY_GITHUB_PAGES.md`** (cobrindo: preparo do `.gpkg`, publicação no GitHub, ativação do GitHub Pages na branch `main / (root)`, liberação de `Read and write permissions` para os Workflows, configuração do secret `GEE_SERVICE_ACCOUNT_JSON` e disparo manual na aba Actions).
+  2. Verifique no terminal se `git` e `gh` estão autenticados na mesma conta GitHub do Copilot; se estiverem, inicialize o repositório (`git init -b main`), crie o repositório remoto (`gh repo create web-polo --public --source=. --remote=origin --push`), configure permissões de Actions e ative o GitHub Pages automaticamente.

@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+/data/raw/
+/data/cache/
+/data/live/
+/output_csv_enriquecido/
+/output_fishnet/
+/polo/

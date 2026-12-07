@@ -1,0 +1,70 @@
+name: Atualizar anomalia diária
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: polo-anomalia-diaria
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependências
+        run: python -m pip install -r requirements.txt
+      - name: Restaurar dados agregados
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --json tagName --jq .tagName)"
+          if [[ "$tag" != polo-data-* ]]; then
+            echo "A release mais recente não é uma release polo-data-*; configure a release inicial." >&2
+            exit 1
+          fi
+          mkdir -p data/cache
+          gh release download "$tag" --pattern fishnet_diario.sqlite.gz --pattern territory.gpkg --dir data/cache
+          gzip -dc data/cache/fishnet_diario.sqlite.gz > data/cache/fishnet_diario.sqlite
+          python -c "import sqlite3; c=sqlite3.connect('data/cache/fishnet_diario.sqlite'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
+      - name: Obter dias UTC encerrados e atualizar contagens
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/fetch_bdqueimadas_daily.py --database data/cache/fishnet_diario.sqlite --output-dir data/cache/daily
+          if compgen -G 'data/cache/daily/*.csv' > /dev/null; then
+            python scripts/incremental_fishnet.py --database data/cache/fishnet_diario.sqlite --territory data/cache/territory.gpkg import --input-dir data/cache/daily --replace-daily
+          fi
+      - name: Gerar janelas e preparar release
+        shell: bash
+        run: |
+          set -euo pipefail
+          end="$(python -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat())')"
+          python scripts/incremental_fishnet.py --database data/cache/fishnet_diario.sqlite --territory data/cache/territory.gpkg export --end "$end" --output-dir data/live
+          gzip -n -c data/cache/fishnet_diario.sqlite > data/cache/fishnet_diario.sqlite.gz
+          for file in data/cache/fishnet_diario.sqlite.gz data/cache/territory.gpkg data/live/*.json data/live/*.geojson; do
+            if [ "$(stat -c %s "$file")" -ge 2147483648 ]; then
+              echo "Arquivo excede o limite de release: $file" >&2
+              exit 1
+            fi
+          done
+      - name: Publicar snapshot completo
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="polo-data-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" data/cache/fishnet_diario.sqlite.gz data/cache/territory.gpkg data/live/*.json data/live/*.geojson \
+            --target "$GITHUB_SHA" --title "POLO dados ${GITHUB_RUN_ID}" \
+            --notes "Contagens diárias agregadas e janelas fixas de anomalia. CSVs brutos não incluídos." --latest
