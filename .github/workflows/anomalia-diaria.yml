@@ -68,3 +68,28 @@ jobs:
           gh release create "$tag" data/cache/fishnet_diario.sqlite.gz data/cache/territory.gpkg data/live/*.json data/live/*.geojson \
             --target "$GITHUB_SHA" --title "POLO dados ${GITHUB_RUN_ID}" \
             --notes "Contagens diárias agregadas e janelas fixas de anomalia. CSVs brutos não incluídos." --latest
+      - name: Preparar o site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site/data/live
+          cp index.html _site/
+          cp -R assets _site/assets
+          cp data/live/anomalia_hex_5km_*d.json _site/data/live/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  publicar-pagina:
+    needs: atualizar
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

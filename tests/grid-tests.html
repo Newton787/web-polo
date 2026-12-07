@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web POLO grid tests</title>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
+    integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
+  <script type="module">
+    import { anomalyColor, hexAt, hexCenter, hexVertices } from "../assets/js/grid.js";
+    const result = document.getElementById("result");
+    try {
+      if (!window.proj4) throw new Error("proj4 could not be loaded");
+      window.proj4.defs("EPSG:5880", "+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=GRS80 +units=m +no_defs");
+      const projection = window.proj4("EPSG:5880", "EPSG:4326");
+      const samples = [
+        [-430, 2360, -69.99034326297655, -10.01457966261543, -69.97007241566469, -10.00461840953177],
+        [-288, 2578, -59.986801675692895, -2.990595242163269, -59.967265645905414, -2.9794583027449915],
+        [-48, 2815, -46.00346853348108, 4.981827975902376, -45.98381096688689, 4.992786176659596],
+      ];
+      for (const [q, r, lon, lat, vertexLon, vertexLat] of samples) {
+        const center = hexCenter(q, r);
+        const vertices = hexVertices(q, r);
+        const actual = projection.forward(center);
+        const vertex = projection.forward(vertices[0]);
+        const roundTrip = hexAt(...center);
+        if (Math.abs(actual[0] - lon) > 1e-8 || Math.abs(actual[1] - lat) > 1e-8 ||
+            Math.abs(vertex[0] - vertexLon) > 1e-8 || Math.abs(vertex[1] - vertexLat) > 1e-8 ||
+            roundTrip[0] !== q || roundTrip[1] !== r) {
+          throw new Error(`Projection or hexagon mismatch: ${q}_${r}`);
+        }
+        for (let i = 0; i < 6; i++) {
+          const a = vertices[i], b = vertices[(i + 1) % 6];
+          if (Math.abs(Math.hypot(a[0] - b[0], a[1] - b[1]) - 2500) > 1e-6) {
+            throw new Error(`Incorrect hexagon side: ${q}_${r}`);
+          }
+        }
+      }
+      if (anomalyColor([1, 0, 1, null]) !== "#bb91d8" ||
+          anomalyColor([1, null, null, null]) !== "#bb91d8" ||
+          anomalyColor([0, 1, -1, -100]) !== "#3a83a8" ||
+          anomalyColor([2, 1, 1, 100]) !== "#e2a04b") {
+        throw new Error("Anomaly color mismatch");
+      }
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      throw error;
+    }
+  </script>
+</head>
+<body><output id="result">RUNNING</output></body>
+</html>

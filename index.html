@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111916">
+  <meta name="description" content="Anomalia de focos de calor na Amazônia Legal.">
+  <title>Web POLO — Anomalia de focos</title>
+  <link rel="icon" href="./assets/img/icon.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+  <link rel="stylesheet" href="./assets/css/style.css">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
+    integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
+  <script type="module" src="./assets/js/map.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Web POLO, início">
+      <img src="./assets/img/icon.png" alt="" width="42" height="42">
+      <span><strong>WEB POLO</strong><small>MONITORAMENTO AMBIENTAL</small></span>
+    </a>
+    <div class="topbar-note"><span class="status-dot"></span> AMAZÔNIA LEGAL <span class="separator">/</span> ANOMALIA DE FOCOS</div>
+    <span class="version">VERSÃO INICIAL</span>
+  </header>
+
+  <main class="workspace">
+    <section class="map-area" aria-label="Mapa de anomalia de focos">
+      <div id="map" aria-label="Mapa interativo da Amazônia Legal"></div>
+      <div class="map-heading"><span class="map-kicker">OBSERVATÓRIO</span><strong>Amazônia Legal</strong><span>9 estados · grade de 5 km</span></div>
+      <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
+      <div id="map-hint" class="map-hint" role="status">Aproxime o mapa para visualizar os hexágonos.</div>
+    </section>
+
+    <aside class="sidebar" aria-label="Controles e informações">
+      <div class="sidebar-body">
+        <div class="eyebrow"><span class="eyebrow-line"></span> INTELIGÊNCIA TERRITORIAL</div>
+        <h1>Anomalia<br><span>de focos</span></h1>
+        <p class="intro">Compare os focos detectados com a média dos mesmos dias nos dez anos anteriores.</p>
+
+        <section class="control-section" aria-labelledby="period-heading">
+          <div class="section-title"><h2 id="period-heading">PERÍODO DE ANÁLISE</h2><span>DIAS COMPLETOS</span></div>
+          <div class="periods" role="group" aria-label="Selecionar período">
+            <button type="button" data-days="1" aria-pressed="false">1d</button>
+            <button type="button" data-days="3" aria-pressed="false">3d</button>
+            <button type="button" data-days="7" aria-pressed="true" class="active">7d</button>
+            <button type="button" data-days="15" aria-pressed="false">15d</button>
+            <button type="button" data-days="30" aria-pressed="false">30d</button>
+          </div>
+          <div class="period-summary"><span>INTERVALO LOCAL</span><strong id="period-label">Carregando…</strong></div>
+          <p id="load-status" class="status-message" role="status" aria-live="polite">Carregando dados do INPE…</p>
+        </section>
+
+        <section class="control-section" aria-labelledby="legend-heading">
+          <div class="section-title"><h2 id="legend-heading">DESVIO DA MÉDIA</h2><span>POR HEXÁGONO</span></div>
+          <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
+          <div class="legend-extra"><span class="purple-swatch"></span> Sem média histórica ou sem base para cálculo percentual</div>
+          <p class="subtle">Hexágonos sem focos atuais e sem focos na média não são desenhados. A ausência de cor fora da área não indica ausência de fogo.</p>
+        </section>
+
+        <section class="control-section details" aria-labelledby="detail-heading">
+          <div class="section-title"><h2 id="detail-heading">DETALHE DO HEXÁGONO</h2><span>SELEÇÃO NO MAPA</span></div>
+          <p id="selection-empty" class="subtle">Aproxime e selecione um hexágono colorido no mapa.</p>
+          <div id="selection" hidden>
+            <div class="hex-id">HEXÁGONO <strong id="hex-id"></strong></div>
+            <div class="metrics">
+              <div><span>FOCOS NO PERÍODO</span><strong id="metric-current"></strong></div>
+              <div><span>MÉDIA HISTÓRICA</span><strong id="metric-mean"></strong></div>
+              <div><span>DESVIO EM FOCOS</span><strong id="metric-difference"></strong></div>
+              <div><span>DESVIO PERCENTUAL</span><strong id="metric-percent"></strong></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="method">
+          <div class="method-title">SOBRE OS DADOS</div>
+          <p><strong id="baseline-label">Referência histórica</strong><br><span id="sensor-label">NPP-375 e NOAA-20</span></p>
+          <p>Fonte: INPE BDQueimadas · horário de Manaus, 10h–22h. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
+          <p>PM2.5, focos operacionais e demais camadas ainda não estão disponíveis nesta versão.</p>
+        </section>
+      </div>
+      <footer class="sidebar-footer"><span>WEB POLO <b>·</b> PESQUISA E EDUCAÇÃO</span><a href="https://github.com/Newton787/web-polo" target="_blank" rel="noopener noreferrer">CÓDIGO ↗</a></footer>
+    </aside>
+  </main>
+</body>
+</html>
