@@ -29,7 +29,7 @@ from shapely.geometry import Polygon
 TARGET_CRS = "EPSG:5880"
 OUTPUT_CRS = "EPSG:4326"
 LOCAL_TIMEZONE = "America/Manaus"
-REFERENCE_SWITCH_YEAR = 2019
+REFERENCE_SWITCH_YEAR = 2020
 REFERENCE_WINDOW_START_HOUR = 10
 REFERENCE_WINDOW_END_HOUR = 22
 BASELINE_YEARS = 10
@@ -613,7 +613,7 @@ def run_pipeline(
     target_year = target_start.year
     if target_year < REFERENCE_SWITCH_YEAR:
         raise ValueError(
-            "O ano-alvo precisa ser 2019 ou posterior para usar NOAA-20."
+            f"O ano-alvo precisa ser {REFERENCE_SWITCH_YEAR} ou posterior para usar NOAA-20."
         )
 
     inputs = discover_csv_inputs(Path(input_dir))
@@ -672,8 +672,8 @@ def run_pipeline(
             "window": "10:00 inclusive to 22:00 exclusive",
         },
         "sensor_policy": {
-            "historical_until_2018": "NPP-375",
-            "from_2019": "NOAA-20",
+            "historical_until_2019": "NPP-375",
+            "from_2020": "NOAA-20",
             "NOAA-21_in_reference": False,
         },
         "baseline_years_used": baseline_years,

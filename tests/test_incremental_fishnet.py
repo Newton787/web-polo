@@ -1,10 +1,15 @@
 import json
+import gzip
+import hashlib
+import sqlite3
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
+import shapely
 from pyproj import Transformer
 from shapely.geometry import box
 
@@ -23,9 +28,55 @@ from scripts.incremental_fishnet import (
 )
 from scripts.fetch_bdqueimadas_daily import dates_to_fetch
 from scripts.etl_fishnet_anomalia import load_territory
+from scripts.migrate_reference_2020 import OLD_POLICY, NEW_POLICY, apply
 
 
 class IncrementalFishnetTests(unittest.TestCase):
+    def test_reference_migration_is_atomic_and_preserves_other_years(self):
+        boundary = box(0, 0, 1000, 1000)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "counts.sqlite"
+            db = open_database(database, boundary)
+            with db:
+                db.execute("UPDATE metadata SET value = ? WHERE key = 'sensor_policy'", (OLD_POLICY,))
+                for year in (2019, 2020):
+                    start = f"{year}-01-01"
+                    db.execute("INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?)",
+                               (start, f"{year}-12-31", f"{year}.csv", f"hash{year}", 1, 1))
+                db.executemany("INSERT INTO daily_counts VALUES (?, ?, ?, ?, ?)", [
+                    ("2019-01-01", "2019-01-01", 1, 2, 4),
+                    ("2020-01-01", "2019-12-31", 1, 2, 5),
+                    ("2020-01-01", "2020-01-01", 1, 2, 6),
+                ])
+            db.close()
+            payload = {"version": 1, "boundary_sha256": hashlib.sha256(shapely.normalize(boundary).wkb).hexdigest(),
+                       "sources": [
+                           {"start": "2019-01-01", "end": "2019-12-31", "sha256": "hash2019",
+                            "counts": [["2019-01-01", 1, 2, 9]]},
+                           {"start": "2020-01-01", "end": "2020-12-31", "sha256": "wrong", "counts": []},
+                       ]}
+            patch_file = root / "patch.json.gz"
+            def write_patch():
+                with gzip.open(patch_file, "wt", encoding="utf-8") as file:
+                    json.dump(payload, file)
+            write_patch()
+            with patch("scripts.migrate_reference_2020.load_territory", return_value=boundary):
+                with self.assertRaisesRegex(ValueError, "Fonte alterada"):
+                    apply(database, None, patch_file)
+                db = sqlite3.connect(database)
+                self.assertEqual(db.execute("SELECT count FROM daily_counts WHERE local_date='2019-01-01'").fetchone()[0], 4)
+                db.close()
+                payload["sources"][1]["sha256"] = "hash2020"
+                write_patch()
+                apply(database, None, patch_file)
+                apply(database, None, patch_file)
+            db = open_database(database, boundary)
+            self.assertEqual(dict(db.execute("SELECT key,value FROM metadata"))["sensor_policy"], NEW_POLICY)
+            self.assertEqual(db.execute("SELECT local_date,count FROM daily_counts ORDER BY local_date").fetchall(),
+                             [("2019-01-01", 9), ("2020-01-01", 6)])
+            db.close()
+
     def test_daily_ingestion_idempotence_and_year_boundary(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

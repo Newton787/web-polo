@@ -19,6 +19,7 @@ export function initOperationalFires(map, L) {
   const status = $("fires-status");
   const territoryStatus = $("territory-status");
   const boundaryStatus = $("boundary-status");
+  const navigationError = $("navigation-error");
   const breadcrumb = $("territory-breadcrumb");
   const territoryMenu = $("territory-menu");
   const periodButtons = [...document.querySelectorAll("[data-fire-window]")];
@@ -48,9 +49,19 @@ export function initOperationalFires(map, L) {
   let selection = { kind: "amazonia", ids: new Set(), name: "Amazônia Legal" };
   let stateSelection = null;
   let municipalityScope = null;
+  const navigationStates = { fires: null, anomaly: null };
   let selectionVersion = 0;
   let selectedEntries = [];
   let menuTrigger;
+
+  function reportNavigationError(message) {
+    navigationError.textContent = message;
+    navigationError.hidden = false;
+  }
+
+  function clearNavigationError() {
+    navigationError.hidden = true;
+  }
 
   const FireLayer = L.Layer.extend({
     onAdd(currentMap) {
@@ -315,12 +326,10 @@ export function initOperationalFires(map, L) {
       sensors.reduce((sum, sensor) => sum + countSelection(satellites[sensor]), 0));
     const averages = annualData.months.map(({ month }) => {
       if (!historicalData) return null;
-      const years = historicalData.years.filter((year) =>
-        sensors.every((sensor) => year.months[month - 1].satellites[sensor].available));
+      const years = historicalData.years.filter((year) => year.months[month - 1].reference.available);
       if (!years.length) return { value: null, years: [] };
       return {
-        value: years.reduce((sum, year) => sum + sensors.reduce((subtotal, sensor) =>
-          subtotal + countSelection(year.months[month - 1].satellites[sensor]), 0), 0) / years.length,
+        value: years.reduce((sum, year) => sum + countSelection(year.months[month - 1].reference), 0) / years.length,
         years: years.map((year) => year.year),
       };
     });
@@ -345,7 +354,7 @@ export function initOperationalFires(map, L) {
         mean.textContent += ` (${average.years.length} ${average.years.length === 1 ? "ano" : "anos"})`;
         row.title = `Anos da média: ${average.years.join(", ")}.`;
       } else if (historicalData) {
-        row.title = "Nenhum ano com registros diários dos satélites selecionados neste mês.";
+        row.title = "Nenhum ano com registros diários do satélite de referência neste mês.";
       }
       row.setAttribute("aria-label", `${name.textContent}: ${formatNumber.format(values[index])} focos no ano corrente. ${mean.textContent}. ${row.title}`);
       numbers.append(count, mean);
@@ -370,17 +379,18 @@ export function initOperationalFires(map, L) {
       const year = new Date().getUTCFullYear();
       if (!Array.isArray(next.years) || next.years.length !== 10 || next.years.some((item, index) =>
         item.year !== year - 10 + index || !Array.isArray(item.months) || item.months.length !== 12 ||
-        item.months.some((month, monthIndex) => month.month !== monthIndex + 1 ||
-          ["NOAA-20", "NOAA-21"].some((sensor) => {
-            const stats = month.satellites?.[sensor];
-            const days = new Date(Date.UTC(item.year, month.month, 0)).getUTCDate();
-            return !validStats(stats) || typeof stats.available !== "boolean" ||
-              !Number.isInteger(stats.observed_days) || stats.observed_days < 0 || stats.observed_days > days ||
-              (stats.available && stats.observed_days !== days);
-          })))) throw new Error("Formato ou período do histórico inválido.");
+        item.months.some((month, monthIndex) => {
+          const stats = month.reference;
+          const days = new Date(Date.UTC(item.year, month.month, 0)).getUTCDate();
+          return month.month !== monthIndex + 1 ||
+            !validStats(stats) || stats.sensor !== (item.year < 2020 ? "NPP-375" : "NOAA-20") ||
+            typeof stats.available !== "boolean" ||
+            !Number.isInteger(stats.observed_days) || stats.observed_days < 0 || stats.observed_days > days ||
+            (stats.available && stats.observed_days !== days);
+        }))) throw new Error("Formato ou período do histórico inválido.");
       historicalData = next;
       status.classList.remove("error");
-      status.textContent = `Média de ${year - 10}–${year - 1}: apenas meses com registros em todos os dias para os satélites selecionados; os anos podem variar por mês. Registros diários não garantem cobertura completa. Mês corrente parcial é comparado a meses históricos completos.`;
+      status.textContent = `Média de ${year - 10}–${year - 1}: NPP-375 até 2019 e NOAA-20 desde 2020, das 10h às 22h em Manaus. Inclui apenas meses com registros diários; isso não garante cobertura completa. A série de referência difere dos focos atuais, que usam o satélite selecionado e 24h UTC. O mês corrente é parcial.`;
       renderAnnual();
     } catch (error) {
       historicalData = undefined;
@@ -474,7 +484,7 @@ export function initOperationalFires(map, L) {
       map.removeLayer(displayedBoundary);
       displayedBoundary = null;
     }
-    if (!kind || !visible) {
+    if (!kind || (!visible && !zoomIds?.size)) {
       boundaryStatus.hidden = true;
       return;
     }
@@ -512,11 +522,14 @@ export function initOperationalFires(map, L) {
         });
       }
       if (version !== boundaryVersion) return;
-      displayedBoundary = areaBoundaryLayers[kind].addTo(map);
-      displayedBoundary.setStyle((feature) => areaBoundaryStyle(kind, feature));
+      const layer = areaBoundaryLayers[kind];
+      if (visible) {
+        displayedBoundary = layer.addTo(map);
+        displayedBoundary.setStyle((feature) => areaBoundaryStyle(kind, feature));
+      }
       boundaryStatus.textContent = `Limites de ${categoryNames[kind].toLocaleLowerCase("pt-BR")} exibidos; clique em uma área para selecioná-la.`;
       if (zoomIds?.size) {
-        const targets = displayedBoundary.getLayers().filter((layer) => zoomIds.has(layer.feature.properties.area_id));
+        const targets = layer.getLayers().filter((item) => zoomIds.has(item.feature.properties.area_id));
         if (targets.length !== zoomIds.size) throw new Error("Limite territorial selecionado não encontrado.");
         fitLayers(targets);
       }
@@ -525,10 +538,12 @@ export function initOperationalFires(map, L) {
       delete areaBoundaryData[kind];
       boundaryStatus.classList.add("error");
       boundaryStatus.textContent = `Não foi possível carregar os limites de ${categoryNames[kind].toLocaleLowerCase("pt-BR")}: ${error.message}`;
+      reportNavigationError(boundaryStatus.textContent);
     }
   }
 
   function setSelection(kind, ids, name, zoomIds = null) {
+    clearNavigationError();
     selection = { kind, ids: new Set(ids), name };
     renderBreadcrumb();
     refreshStyles();
@@ -576,13 +591,14 @@ export function initOperationalFires(map, L) {
       if (version !== selectionVersion) return;
       territoryStatus.textContent = `Não foi possível carregar os municípios: ${error.message}`;
       territoryStatus.classList.add("error");
+      reportNavigationError(territoryStatus.textContent);
     }
   }
 
   function selectState(id, zoom) {
     if (!catalog) return;
     const item = catalog.estados.find((entry) => entry.id === id);
-    if (!item) { territoryStatus.textContent = "Estado não encontrado no catálogo."; territoryStatus.classList.add("error"); return; }
+    if (!item) { territoryStatus.textContent = "Estado não encontrado no catálogo."; territoryStatus.classList.add("error"); reportNavigationError(territoryStatus.textContent); return; }
     if (municipalityLayer && stateSelection?.id !== id) {
       map.removeLayer(municipalityLayer);
       municipalityLayer = null;
@@ -595,6 +611,7 @@ export function initOperationalFires(map, L) {
     if (zoom && stateLayer) {
       const target = stateLayer.getLayers().find((layer) => layer.feature.properties.abbrev_state === id);
       if (target) map.fitBounds(target.getBounds(), { padding: [20, 20] });
+      else reportNavigationError("Limite de estado selecionado não encontrado.");
     }
     showMunicipalities(new Set([id]), version, new Set());
   }
@@ -602,9 +619,9 @@ export function initOperationalFires(map, L) {
   function selectMunicipality(id, zoom) {
     if (!catalog) return;
     const item = catalog.municipios.find((entry) => entry.id === id);
-    if (!item) { territoryStatus.textContent = "Município não encontrado no catálogo."; territoryStatus.classList.add("error"); return; }
+    if (!item) { territoryStatus.textContent = "Município não encontrado no catálogo."; territoryStatus.classList.add("error"); reportNavigationError(territoryStatus.textContent); return; }
     const state = catalog.estados.find((entry) => entry.id === item.uf);
-    if (!state) { territoryStatus.textContent = "Estado do município não encontrado."; territoryStatus.classList.add("error"); return; }
+    if (!state) { territoryStatus.textContent = "Estado do município não encontrado."; territoryStatus.classList.add("error"); reportNavigationError(territoryStatus.textContent); return; }
     const keepScope = municipalityScope?.has(state.id) && (selection.kind === "estados" || selection.kind === "municipios");
     municipalityScope = keepScope ? municipalityScope : new Set([state.id]);
     if (municipalityLayer) {
@@ -639,6 +656,7 @@ export function initOperationalFires(map, L) {
     if (!items.length || items.length !== ids.size) {
       territoryStatus.textContent = "Seleção territorial inválida.";
       territoryStatus.classList.add("error");
+      reportNavigationError(territoryStatus.textContent);
       return;
     }
     if (items.length === 1 && kind === "estados") { selectState(items[0].id, true); return; }
@@ -650,6 +668,7 @@ export function initOperationalFires(map, L) {
       if (stateIds.has(undefined) || [...stateIds].some((id) => !catalog.estados.some((state) => state.id === id))) {
         territoryStatus.textContent = "Estado de município selecionado não encontrado.";
         territoryStatus.classList.add("error");
+        reportNavigationError(territoryStatus.textContent);
         return;
       }
       if (municipalityScope && (selection.kind === "estados" || selection.kind === "municipios") &&
@@ -670,6 +689,7 @@ export function initOperationalFires(map, L) {
       if (targets.length !== ids.size) {
         territoryStatus.classList.add("error");
         territoryStatus.textContent = "Limite de estado selecionado não encontrado.";
+        reportNavigationError(territoryStatus.textContent);
         return;
       }
       territoryStatus.textContent = "Estados selecionados. Escolha um estado para navegar pelos municípios.";
@@ -706,6 +726,7 @@ export function initOperationalFires(map, L) {
     } catch (error) {
       territoryStatus.classList.add("error");
       territoryStatus.textContent = `Não foi possível carregar os territórios: ${error.message}`;
+      reportNavigationError(territoryStatus.textContent);
     }
   }
 
@@ -774,17 +795,27 @@ export function initOperationalFires(map, L) {
   loadHistorical();
   return {
     setVisible(value) {
+      if (visible === value) return;
+      closeMenu();
+      navigationStates[visible ? "fires" : "anomaly"] = { selection, stateSelection, municipalityScope };
+      const next = navigationStates[value ? "fires" : "anomaly"] || { selection, stateSelection, municipalityScope };
       visible = value;
-      breadcrumb.hidden = !value;
-      if (!value) closeMenu();
+      ({ selection, stateSelection, municipalityScope } = next);
+      const version = ++selectionVersion;
+      if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
+      clearNavigationError();
+      renderBreadcrumb();
+      refreshStyles();
       syncAreaBoundaries();
       boundaryPane.style.pointerEvents = value ? "auto" : "none";
       if (value) {
         fireLayer.addTo(map);
-        render();
       } else {
         if (map.hasLayer(fireLayer)) map.removeLayer(fireLayer);
-        $("map-description").textContent = "Anomalia · grade de 5 km";
+      }
+      render();
+      if (municipalityScope?.size && (selection.kind === "estados" || selection.kind === "municipios")) {
+        showMunicipalities(municipalityScope, version, new Set());
       }
     },
   };

@@ -1,17 +1,19 @@
 import unittest
 from datetime import date, datetime, timedelta, timezone
 import gzip
+import io
 import json
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import geopandas as gpd
 from pyproj import Transformer
 from shapely.geometry import box
 
 from scripts.etl_focos_operacionais import annual_older_urls, enrich, load_records, merge_sources, monthly_urls, run, source_urls
-from scripts.historico_focos_mensais import aggregate_year, combine, territory_hash
+from scripts.historico_focos_mensais import aggregate_year, combine, main as historical_main, territory_hash
 from scripts.prepare_base_layers import prepare
 from tests import test_prepare_base_layers
 
@@ -164,20 +166,20 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "historico.csv"
             lines = ["DataHora,Satelite,Latitude,Longitude"]
-            lines += [f"2025-01-{day:02d} 12:00:00,NOAA-20,0,-54" for day in range(1, 32)]
-            lines += [f"2025-01-{day:02d} 12:00:00,NOAA-21,0,-54" for day in range(1, 31)]
-            lines += [f"2025-02-{day:02d} 12:00:00,NOAA-20,0,-52" for day in range(1, 29)]
+            lines += [f"2019-01-{day:02d} 14:00:00,NPP-375,0,-54" for day in range(1, 32)]
+            lines += [f"2019-01-{day:02d} 14:00:00,NOAA-20,0,-54" for day in range(1, 32)]
+            lines += [f"2019-02-{day:02d} 14:00:00,NPP-375,0,-52" for day in range(1, 29)]
+            lines += ["2019-02-01 01:59:00,NPP-375,0,-54", "2019-02-01 02:00:00,NPP-375,0,-54"]
             path.write_text("\n".join(lines), encoding="utf-8")
-            result = aggregate_year([(path, date(2025, 1, 1), date(2025, 12, 31))], 2025, boundary, layers)
-        january = result["months"][0]["satellites"]
-        self.assertTrue(january["NOAA-20"]["available"])
-        self.assertFalse(january["NOAA-21"]["available"])
-        self.assertEqual(january["NOAA-21"]["observed_days"], 30)
-        self.assertEqual(january["NOAA-20"]["ucs"], [[["a", "b"], 31]])
-        february = result["months"][1]["satellites"]["NOAA-20"]
+            result = aggregate_year([(path, date(2019, 1, 1), date(2019, 12, 31))], 2019, boundary, layers)
+        january = result["months"][0]["reference"]
+        self.assertTrue(january["available"])
+        self.assertEqual(january["sensor"], "NPP-375")
+        self.assertEqual(january["ucs"], [[["a", "b"], 32]])
+        february = result["months"][1]["reference"]
         self.assertTrue(february["available"])
         self.assertEqual(february["total"], 0)
-        self.assertFalse(result["months"][2]["satellites"]["NOAA-20"]["available"])
+        self.assertFalse(result["months"][2]["reference"]["available"])
 
     def test_historical_snapshots_must_match_territory(self):
         boundary = box(0, 0, 1, 1)
@@ -187,14 +189,81 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             root = Path(temp)
             for year in range(2016, 2026):
                 with gzip.open(root / f"focos_historicos_{year}.json.gz", "wt", encoding="utf-8") as file:
-                    json.dump({"year": year, "version": 1, "territory_sha256": territory_hash(boundary, layers)}, file)
+                    json.dump({"year": year, "version": 2, "territory_sha256": territory_hash(boundary, layers)}, file)
             with patch("scripts.historico_focos_mensais.load_areas", return_value=(boundary, layers, {})):
                 combine(root, None, root, 2026)
                 self.assertEqual(len(json.loads((root / "focos_historicos.json").read_text(encoding="utf-8"))["years"]), 10)
                 with gzip.open(root / "focos_historicos_2025.json.gz", "wt", encoding="utf-8") as file:
-                    json.dump({"year": 2025, "version": 1, "territory_sha256": "wrong"}, file)
+                    json.dump({"year": 2025, "version": 2, "territory_sha256": "wrong"}, file)
                 with self.assertRaisesRegex(ValueError, "incompatível"):
                     combine(root, None, root, 2026)
+
+    def test_historical_year_end_uses_next_utc_day(self):
+        boundary = gpd.GeoSeries([box(-55, -1, -53, 1)], crs=4326).to_crs(5880).iloc[0]
+        layers = {kind: gpd.GeoDataFrame({"area_id": ["a"]}, geometry=[boundary], crs=5880)
+                  for kind in ("estados", "municipios", "ucs", "tis")}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            current, following = root / "2019.csv", root / "2020.csv"
+            header = "DataHora,Satelite,Latitude,Longitude\n"
+            current.write_text(header + "".join(
+                f"2019-12-{day:02d} 14:00:00,NPP-375,0,-54\n" for day in range(1, 32)
+            ), encoding="utf-8")
+            following.write_text(header + "2020-01-01 01:59:00,NPP-375,0,-54\n"
+                                 "2020-01-01 02:00:00,NPP-375,0,-54\n"
+                                 "2020-01-01 01:59:00,NOAA-20,0,-54\n", encoding="utf-8")
+            paths = [(current, date(2019, 1, 1), date(2019, 12, 31))]
+            incomplete = aggregate_year(paths, 2019, boundary, layers)["months"][11]["reference"]
+            paths.append((following, date(2020, 1, 1), date(2020, 1, 1)))
+            complete = aggregate_year(paths, 2019, boundary, layers)["months"][11]["reference"]
+        self.assertFalse(incomplete["available"])
+        self.assertTrue(complete["available"])
+        self.assertEqual(complete["total"], 32)
+
+    def test_historical_download_includes_first_utc_day_of_next_year(self):
+        class Response(io.BytesIO):
+            headers = type("Headers", (), {"get_content_type": lambda self: "text/csv"})()
+
+            def __init__(self):
+                super().__init__(b"DataHora,Satelite,Latitude,Longitude\n")
+
+        with tempfile.TemporaryDirectory() as temp:
+            def verify_export(directory, territory, output, years):
+                self.assertEqual(years, [2019])
+                self.assertTrue((directory / "focos_diario_br_20200101.csv").is_file())
+                self.assertEqual(len(list(directory.glob("*.csv"))), 13)
+
+            with patch("sys.argv", ["historico", "--territory", "territory.gpkg",
+                                    "--download-year", "2019", "--output-dir", temp]), \
+                 patch("scripts.historico_focos_mensais.urlopen", side_effect=lambda *args, **kwargs: Response()) as fetch, \
+                 patch("scripts.historico_focos_mensais.export", side_effect=verify_export):
+                historical_main()
+            self.assertTrue(fetch.call_args_list[-1].args[0].endswith("focos_diario_br_20200101.csv"))
+
+    def test_historical_download_falls_back_to_january_monthly_on_404(self):
+        class Response(io.BytesIO):
+            headers = type("Headers", (), {"get_content_type": lambda self: "text/csv"})()
+
+            def __init__(self):
+                super().__init__(b"DataHora,Satelite,Latitude,Longitude\n")
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith("focos_diario_br_20200101.csv"):
+                raise HTTPError(url, 404, "Not Found", None, None)
+            return Response()
+
+        with tempfile.TemporaryDirectory() as temp:
+            def verify_export(directory, territory, output, years):
+                self.assertEqual(years, [2019])
+                self.assertTrue((directory / "bdqueimadas_2020-01-01_2020-01-31.csv").is_file())
+                self.assertEqual(len(list(directory.glob("*.csv"))), 13)
+
+            with patch("sys.argv", ["historico", "--territory", "territory.gpkg",
+                                    "--download-year", "2019", "--output-dir", temp]), \
+                 patch("scripts.historico_focos_mensais.urlopen", side_effect=fake_fetch) as fetch, \
+                 patch("scripts.historico_focos_mensais.export", side_effect=verify_export):
+                historical_main()
+            self.assertTrue(fetch.call_args_list[-1].args[0].endswith("focos_mensal_br_202001.csv"))
 
 
 if __name__ == "__main__":

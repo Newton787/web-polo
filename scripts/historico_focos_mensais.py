@@ -1,4 +1,4 @@
-"""Aggregate historical operational detections by month and territorial membership."""
+"""Aggregate the monthly reference series by territorial membership."""
 
 import argparse
 import calendar
@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 import shutil
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import geopandas as gpd
@@ -18,11 +19,11 @@ import pandas as pd
 import shapely
 
 if __package__:
-    from .etl_fishnet_anomalia import discover_csv_inputs, resolve_csv_columns
-    from .etl_focos_operacionais import AREAS, MONTHLY_URL, SENSORS, load_areas
+    from .etl_fishnet_anomalia import LOCAL_TIMEZONE, discover_csv_inputs, reference_mask, reference_sensor, required_utc_dates, resolve_csv_columns
+    from .etl_focos_operacionais import AREAS, DAILY_URL, MONTHLY_URL, load_areas
 else:
-    from etl_fishnet_anomalia import discover_csv_inputs, resolve_csv_columns
-    from etl_focos_operacionais import AREAS, MONTHLY_URL, SENSORS, load_areas
+    from etl_fishnet_anomalia import LOCAL_TIMEZONE, discover_csv_inputs, reference_mask, reference_sensor, required_utc_dates, resolve_csv_columns
+    from etl_focos_operacionais import AREAS, DAILY_URL, MONTHLY_URL, load_areas
 
 
 def aggregate_year(paths, year, boundary, layers):
@@ -32,9 +33,6 @@ def aggregate_year(paths, year, boundary, layers):
     bounds = gpd.GeoSeries([boundary], crs="EPSG:5880").to_crs("EPSG:4326").total_bounds
     shapely.prepare(boundary)
     for path, start, end in paths:
-        start, end = max(start, date(year, 1, 1)), min(end, date(year, 12, 31))
-        if start > end:
-            continue
         days = pd.date_range(start, end).date
         if declared.intersection(days):
             raise ValueError(f"Fontes históricas sobrepostas: {path}.")
@@ -43,15 +41,20 @@ def aggregate_year(paths, year, boundary, layers):
         columns = resolve_csv_columns(header.columns)
         reader = pd.read_csv(path, usecols=list(columns.values()), chunksize=100000, low_memory=False)
         for chunk in reader:
-            chunk = chunk.loc[chunk[columns["satellite"]].isin(SENSORS)].copy()
+            chunk = chunk.loc[chunk[columns["satellite"]].isin(("NPP-375", "NOAA-20"))].copy()
             if chunk.empty:
                 continue
             timestamp = pd.to_datetime(chunk[columns["datetime"]], utc=True, errors="coerce")
             if timestamp.isna().any() or (timestamp.dt.date < start).any() or (timestamp.dt.date > end).any():
                 raise ValueError(f"Datas inválidas ou fora do intervalo declarado: {path}.")
-            chunk["month"] = timestamp.dt.month
-            for (sensor, month), dates in chunk.assign(day=timestamp.dt.date).groupby([columns["satellite"], "month"])["day"]:
-                observed[(sensor, month)].update(dates)
+            mask, _ = reference_mask(timestamp, chunk[columns["satellite"]], {year: (date(year, 1, 1), date(year, 12, 31))})
+            local = timestamp.dt.tz_convert(LOCAL_TIMEZONE)
+            chunk = chunk.loc[mask].copy()
+            if chunk.empty:
+                continue
+            chunk["month"] = local.loc[mask].dt.month
+            for month, dates in chunk.assign(day=local.loc[mask].dt.date).groupby("month")["day"]:
+                observed[int(month)].update(dates)
             for name in ("latitude", "longitude"):
                 chunk[columns[name]] = pd.to_numeric(chunk[columns[name]], errors="coerce")
             lat, lon = columns["latitude"], columns["longitude"]
@@ -65,33 +68,35 @@ def aggregate_year(paths, year, boundary, layers):
             points = points.loc[shapely.intersects(boundary, points.geometry.array)].reset_index(drop=True)
             if points.empty:
                 continue
-            for (month, sensor), count in points.groupby(["month", columns["satellite"]]).size().items():
-                counts[(int(month), sensor, "total", ())] += int(count)
+            for month, count in points.groupby("month").size().items():
+                counts[(int(month), "total", ())] += int(count)
             for kind, frame in layers.items():
                 joined = gpd.sjoin(points[["geometry"]], frame[["area_id", "geometry"]], how="inner", predicate="intersects")
                 memberships = defaultdict(set)
                 for index, area in joined["area_id"].items():
                     memberships[index].add(area)
-                groups = points[["month", columns["satellite"]]].copy()
+                groups = points[["month"]].copy()
                 groups["ids"] = [tuple(sorted(memberships.get(index, ()))) for index in groups.index]
-                for (month, sensor, ids), count in groups.groupby(["month", columns["satellite"], "ids"]).size().items():
-                    counts[(int(month), sensor, kind, ids)] += int(count)
+                for (month, ids), count in groups.groupby(["month", "ids"]).size().items():
+                    counts[(int(month), kind, ids)] += int(count)
         logging.info("Histórico %s: %s", year, path)
     months = []
     for month in range(1, 13):
         days = {date(year, month, day) for day in range(1, calendar.monthrange(year, month)[1] + 1)}
-        satellites = {}
-        for sensor in SENSORS:
-            satellites[sensor] = {
-                "available": days.issubset(declared) and days.issubset(observed[(sensor, month)]),
-                "observed_days": len(observed[(sensor, month)]),
-                "total": counts[(month, sensor, "total", ())],
-                **{kind: [] for kind in AREAS},
-            }
-        months.append({"month": month, "satellites": satellites})
-    for (month, sensor, kind, ids), count in sorted(counts.items()):
+        first, last = min(days), max(days)
+        utc_start, utc_end = required_utc_dates(first, last)
+        utc_days = set(pd.date_range(utc_start, utc_end).date)
+        stats = {
+            "sensor": reference_sensor(year),
+            "available": utc_days.issubset(declared) and days.issubset(observed[month]),
+            "observed_days": len(observed[month]),
+            "total": counts[(month, "total", ())],
+            **{kind: [] for kind in AREAS},
+        }
+        months.append({"month": month, "reference": stats})
+    for (month, kind, ids), count in sorted(counts.items()):
         if kind != "total":
-            months[month - 1]["satellites"][sensor][kind].append([list(ids), count])
+            months[month - 1]["reference"][kind].append([list(ids), count])
     return {"year": year, "months": months}
 
 
@@ -136,6 +141,25 @@ def main():
                     if content_type not in ("text/csv", "text/plain", "application/octet-stream"):
                         raise ValueError(f"Conteúdo inesperado em {url}: {content_type}.")
                     shutil.copyfileobj(response, file)
+            next_year = args.download_year + 1
+            url = DAILY_URL + f"focos_diario_br_{next_year}0101.csv"
+            path = directory / f"focos_diario_br_{next_year}0101.csv"
+            logging.info("Baixando %s", url)
+            try:
+                response = urlopen(url, timeout=90)
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+                error.close()
+                url = MONTHLY_URL + f"focos_mensal_br_{next_year}01.csv"
+                path = directory / f"bdqueimadas_{next_year}-01-01_{next_year}-01-31.csv"
+                logging.warning("Arquivo diário indisponível; tentando o mensal: %s", url)
+                response = urlopen(url, timeout=90)
+            with response, path.open("wb") as file:
+                content_type = response.headers.get_content_type()
+                if content_type not in ("text/csv", "text/plain", "application/octet-stream"):
+                    raise ValueError(f"Conteúdo inesperado em {url}: {content_type}.")
+                shutil.copyfileobj(response, file)
             export(directory, args.territory, args.output_dir, [args.download_year])
     else:
         if not args.years:
@@ -151,7 +175,7 @@ def combine(input_dir, territory, output_dir, current_year):
         path = input_dir / f"focos_historicos_{year}.json.gz"
         with gzip.open(path, "rt", encoding="utf-8") as file:
             item = json.load(file)
-        if item.get("year") != year or item.get("version") != 1 or item.get("territory_sha256") != fingerprint:
+        if item.get("year") != year or item.get("version") != 2 or item.get("territory_sha256") != fingerprint:
             raise ValueError(f"Histórico incompatível com o território ou a versão: {path}.")
         years.append(item)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -168,11 +192,11 @@ def export(input_dir, territory, output_dir, years):
     output_dir.mkdir(parents=True, exist_ok=True)
     for year in sorted(set(years)):
         paths = [(item.path, item.coverage_start_utc, item.coverage_end_utc) for item in inputs
-                 if item.coverage_start_utc.year <= year <= item.coverage_end_utc.year]
+                 if item.coverage_start_utc <= date(year + 1, 1, 1) and item.coverage_end_utc >= date(year, 1, 1)]
         if not paths:
             raise ValueError(f"Sem arquivos históricos para {year}.")
         result = aggregate_year(paths, year, boundary, layers)
-        result.update({"version": 1, "territory_sha256": fingerprint})
+        result.update({"version": 2, "territory_sha256": fingerprint})
         output = output_dir / f"focos_historicos_{year}.json.gz"
         with gzip.open(output, "wt", encoding="utf-8") as file:
             json.dump(result, file, ensure_ascii=False, separators=(",", ":"), allow_nan=False)

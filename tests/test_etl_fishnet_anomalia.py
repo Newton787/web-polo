@@ -27,10 +27,11 @@ from scripts.etl_fishnet_anomalia import (
 
 
 class FishnetAnomalyTests(unittest.TestCase):
-    def test_sensor_policy_switches_at_2019(self):
+    def test_sensor_policy_switches_at_2020(self):
         self.assertEqual(reference_sensor(2017), "NPP-375")
         self.assertEqual(reference_sensor(2018), "NPP-375")
-        self.assertEqual(reference_sensor(2019), "NOAA-20")
+        self.assertEqual(reference_sensor(2019), "NPP-375")
+        self.assertEqual(reference_sensor(2020), "NOAA-20")
 
     def test_reference_mask_enforces_sensor_and_local_hour_boundaries(self):
         timestamps = pd.Series(
@@ -46,6 +47,8 @@ class FishnetAnomalyTests(unittest.TestCase):
                     "2019-01-01T14:00:00Z",
                     "2019-01-01T14:00:00Z",
                     "2019-01-01T14:00:00Z",
+                    "2020-01-01T14:00:00Z",
+                    "2020-01-01T14:00:00Z",
                 ],
                 utc=True,
             )
@@ -62,18 +65,21 @@ class FishnetAnomalyTests(unittest.TestCase):
                 "NOAA-20",
                 "NPP-375",
                 "NOAA-21",
+                "NOAA-20",
+                "NPP-375",
             ]
         )
         periods = {
             2017: (date(2017, 12, 1), date(2017, 12, 31)),
             2018: (date(2018, 1, 1), date(2018, 1, 31)),
             2019: (date(2019, 1, 1), date(2019, 1, 31)),
+            2020: (date(2020, 1, 1), date(2020, 1, 31)),
         }
 
         mask, _ = reference_mask(timestamps, satellites, periods)
 
         self.assertEqual(
-            mask.tolist(), [True, True, False, False, False, False, True, True, False, False]
+            mask.tolist(), [True, True, False, False, False, False, True, False, True, False, True, False]
         )
 
     def test_local_day_coverage_includes_following_utc_date(self):

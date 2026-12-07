@@ -97,7 +97,7 @@ def open_database(path, boundary):
         "grid_crs": TARGET_CRS,
         "hex_side_m": str(HEX_RADIUS_M),
         "timezone": LOCAL_TIMEZONE,
-        "sensor_policy": "NPP-375 before 2019; NOAA-20 from 2019; 10:00-22:00",
+        "sensor_policy": "NPP-375 before 2020; NOAA-20 from 2020; 10:00-22:00",
     }
     existing = dict(db.execute("SELECT key, value FROM metadata"))
     legacy = dict(expected)

@@ -103,6 +103,7 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 }
 .map-hint { left: 50%; bottom: 35px; transform: translateX(-50%); max-width: 90%; font-size: 12px; text-align: center; }
 .tile-status { left: 24px; bottom: 75px; max-width: 330px; border-color: var(--status-danger); font-size: 11px; line-height: 1.4; }
+.navigation-error { bottom: 130px; }
 .map-hint[hidden], .tile-status[hidden] { display: none; }
 
 .sidebar { width: 390px; display: flex; flex-direction: column; background: var(--bg-secondary); border-left: 1px solid var(--border-default); min-height: 0; }

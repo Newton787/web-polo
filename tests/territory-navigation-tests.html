@@ -9,6 +9,7 @@
   <button id="fires-band-only" aria-pressed="false"></button>
   <button data-fire-window="12h"></button><button data-fire-window="24h"></button>
   <p id="fires-status"></p><p id="territory-status"></p><p id="boundary-status" hidden></p>
+  <p id="navigation-error" hidden></p>
   <span id="territory-total"></span><span id="territory-sensors"></span>
   <span id="map-place"></span><span id="map-description"></span>
   <h3 id="territory-list-title"></h3><div id="territory-list"></div>
@@ -81,16 +82,17 @@
         year: annualYear - 10 + index,
         months: Array.from({ length: 12 }, (_, monthIndex) => ({
           month: monthIndex + 1,
-          satellites: Object.fromEntries(["NOAA-20", "NOAA-21"].map((sensor) => {
-            const available = monthIndex === 0 && (index === 9 || (index === 8 && sensor === "NOAA-20"));
+          reference: (() => {
+            const available = monthIndex === 0 && (index === 9 || index === 8);
             const factor = index === 8 ? 2 : 1;
-            const original = annualSatellites[sensor];
-            const stats = { available, observed_days: available ? 31 : 0, total: original.total * factor };
+            const original = annualSatellites["NOAA-20"];
+            const stats = { sensor: annualYear - 10 + index < 2020 ? "NPP-375" : "NOAA-20",
+              available, observed_days: available ? 31 : 0, total: original.total * factor };
             for (const kind of ["estados", "municipios", "ucs", "tis"]) {
               stats[kind] = original[kind].map(([ids, count]) => [ids, count * factor]);
             }
-            return [sensor, stats];
-          })),
+            return stats;
+          })(),
         })),
       })),
     };
@@ -236,8 +238,43 @@
       assert(total() === "3" && path.textContent.includes("2 municípios"), "Municípios de estados diferentes devem ser combinados.");
       assert(document.getElementById("territory-list-title").textContent === "MUNICÍPIOS", "Lista deve mostrar municípios de diferentes estados.");
       controller.setVisible(false);
-      assert(path.hidden, "A navegação de focos deve ficar oculta na anomalia.");
+      assert(!path.hidden && path.textContent.includes("2 municípios"), "A anomalia deve manter inicialmente o contexto territorial.");
+      const anomalyFitStart = fitted.length;
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Estados");
+      check("Pará (PA)");
+      check("Amazonas (AM)");
+      clickText(menu, "Aplicar seleção");
+      assert(path.textContent.includes("2 estados") && fitted.length > anomalyFitStart, "Estados na anomalia devem enquadrar o conjunto selecionado.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Municípios");
+      check("Melgaço — PA (1)");
+      check("Manaus — AM (11)");
+      clickText(menu, "Aplicar seleção");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(path.textContent.includes("2 municípios") && fitted.length > anomalyFitStart + 1, "Municípios de estados diferentes devem ser enquadrados na anomalia.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Unidades de conservação");
+      check("Parque (4)");
+      check("Reserva (6)");
+      const beforeUcFit = fitted.length;
+      clickText(menu, "Aplicar seleção");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(fitted.length > beforeUcFit && path.textContent.includes("2 unidades de conservação"), "UCs devem ser enquadradas na anomalia.");
+      assert(![...layers].some((layer) => layer.getLayers && layer.getLayers().some((child) =>
+        boundaries.ucs.features.includes(child.feature))), "Enquadrar UCs não deve adicionar sua camada à anomalia.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Terras indígenas");
+      check("Terra indígena (5)");
+      clickText(menu, "Aplicar seleção");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(!document.getElementById("navigation-error").hidden, "Falha de limites deve ser visível na anomalia.");
       controller.setVisible(true);
+      assert(path.textContent.includes("2 municípios") && total() === "3", "A navegação na anomalia não deve alterar a seleção de focos.");
+      controller.setVisible(false);
+      assert(path.textContent.includes("Terra indígena"), "A seleção territorial da anomalia deve ser preservada ao trocar de modo.");
+      controller.setVisible(true);
+      failTi = true;
       clickText(path, "Amazônia Legal");
       clickText(menu, "Unidades de conservação");
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -252,7 +289,7 @@
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre UCs deve ser contado uma única vez.");
       assert(document.getElementById("monthly-list").textContent.includes("3"), "Série anual deve contar uma vez focos em UCs sobrepostas.");
-      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (1 ano)", "Média combinada deve usar anos com ambos os sensores e contar a união de UCs.");
+      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (2 anos)", "Média de referência deve contar a união de UCs.");
       assert(document.getElementById("territory-list-title").textContent === "UNIDADES DE CONSERVAÇÃO", "Lista deve mostrar UCs.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Área menor")).style.getPropertyValue("--bar-width") === "50%", "Barra deve ser proporcional ao maior valor.");
       document.getElementById("fires-satellite").value = "NOAA-20";
@@ -260,14 +297,16 @@
       assert(total() === "2", "O filtro por satélite deve respeitar a união selecionada.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).style.getPropertyValue("--bar-width") === "50%", "Barras devem acompanhar o filtro de satélite.");
       assert(document.getElementById("monthly-list").textContent.includes("2"), "Série anual deve acompanhar o filtro de satélite.");
-      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (2 anos)", "Média deve acompanhar satélite e usar apenas anos disponíveis.");
+      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (2 anos)", "Média de referência deve ser independente do satélite operacional.");
       assert(document.querySelector(".monthly-row").style.getPropertyValue("--average-width") === "100%", "Barras devem usar a mesma escala.");
-      historical.years[9].months[0].satellites["NOAA-21"].available = false;
+      historical.years[8].months[0].reference.available = false;
+      historical.years[9].months[0].reference.available = false;
       document.getElementById("fires-satellite").value = "NOAA-21";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       assert(document.querySelector(".monthly-row small").textContent === "Média: —" &&
         document.querySelector(".monthly-row").dataset.average === "none", "Sem anos disponíveis, não mostrar média zero ou barra vazada.");
-      historical.years[9].months[0].satellites["NOAA-21"].available = true;
+      historical.years[8].months[0].reference.available = true;
+      historical.years[9].months[0].reference.available = true;
       document.getElementById("fires-satellite").value = "ambos";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).click();
@@ -304,6 +343,14 @@
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre TIs deve ser contado uma única vez.");
       assert(document.getElementById("territory-list-title").textContent === "TERRAS INDÍGENAS", "Lista deve mostrar TIs.");
+      controller.setVisible(false);
+      clickText(path, "Terra indígena");
+      const beforeTiFit = fitted.length;
+      clickText(menu, "Aplicar seleção");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(fitted.length > beforeTiFit && document.getElementById("navigation-error").hidden, "Enquadrar TI na anomalia deve funcionar depois da falha.");
+      controller.setVisible(true);
+      assert(total() === "3", "O enquadramento na anomalia não deve alterar a seleção de TIs dos focos.");
       [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Outra terra")).click();
       assert(total() === "2", "Seleção pela linha da TI deve funcionar.");
       clickText(path, "Amazônia Legal");
