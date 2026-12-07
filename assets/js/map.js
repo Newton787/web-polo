@@ -1,4 +1,5 @@
 import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
+import { prioritizeHexClicks } from "./anomaly-interaction.js";
 import { initOperationalFires } from "./operational-fires.js";
 
 const $ = (id) => document.getElementById(id);
@@ -50,13 +51,17 @@ function init() {
   }
   map.fitBounds([[-18.5, -74.5], [6.5, -43.0]], { padding: [20, 20] });
   const fires = initOperationalFires(map, L);
+  const anomalyPane = map.createPane("anomalyPane");
+  anomalyPane.style.zIndex = "460";
+  anomalyPane.style.pointerEvents = "none";
+  let selectedHex = null;
 
   const HexLayer = L.Layer.extend({
     onAdd(currentMap) {
       this.map = currentMap;
       this.canvas = L.DomUtil.create("canvas", "hex-canvas");
       this.canvas.setAttribute("aria-hidden", "true");
-      currentMap.getPanes().overlayPane.appendChild(this.canvas);
+      anomalyPane.appendChild(this.canvas);
       currentMap.on("moveend zoomend resize", this.schedule, this);
       this.schedule();
     },
@@ -116,14 +121,21 @@ function init() {
         context.closePath();
         context.fillStyle = anomalyColor(entry.values);
         context.fill();
+        if (selectedHex && entry.q === selectedHex.q && entry.r === selectedHex.r) {
+          context.save();
+          context.globalAlpha = 1;
+          context.strokeStyle = "#ffffff";
+          context.lineWidth = 2;
+          context.stroke();
+          context.restore();
+        }
         drawn += 1;
       }
       if (drawn === 0) {
         hint.textContent = "Nenhum hexágono colorido nesta área e período.";
         hint.hidden = false;
       } else {
-        hint.textContent = "Aproxime mais para selecionar um hexágono.";
-        hint.hidden = this.map.getZoom() >= 9;
+        hint.hidden = true;
       }
     },
   });
@@ -131,27 +143,25 @@ function init() {
   let lookup = new Map();
 
   function clearSelection() {
+    selectedHex = null;
+    if (map.hasLayer(hexLayer)) hexLayer.schedule();
     $("selection").hidden = true;
     $("selection-empty").hidden = false;
-    $("selection-empty").textContent = "Aproxime e selecione um hexágono colorido no mapa.";
+    $("selection-empty").textContent = "Selecione um hexágono colorido no mapa.";
   }
 
-  map.on("click", (event) => {
-    if (!map.hasLayer(hexLayer)) return;
-    if (map.getZoom() < 9) {
-      clearSelection();
-      $("selection-empty").textContent = "Aproxime mais o mapa para selecionar um hexágono.";
-      return;
-    }
-    const [x, y] = projection.inverse([event.latlng.lng, event.latlng.lat]);
+  function hexAtLocation(latlng) {
+    if (map.getZoom() < 6) return null;
+    const [x, y] = projection.inverse([latlng.lng, latlng.lat]);
     const [q, r] = hexAt(x, y);
     const id = `${q}_${r}`;
     const values = lookup.get(id);
-    if (!values) {
-      clearSelection();
-      $("selection-empty").textContent = "Nenhum hexágono colorido neste ponto.";
-      return;
-    }
+    return values ? { id, values, q, r } : null;
+  }
+
+  function selectHex({ id, values, q, r }) {
+    selectedHex = { q, r };
+    hexLayer.schedule();
     const [current, mean, difference, percent] = values;
     $("hex-id").textContent = id;
     $("metric-current").textContent = number.format(current);
@@ -160,6 +170,13 @@ function init() {
     $("metric-percent").textContent = percent === null ? "Não calculável" : `${signed.format(percent)}%`;
     $("selection-empty").hidden = true;
     $("selection").hidden = false;
+  }
+
+  prioritizeHexClicks(map, () => map.hasLayer(hexLayer), hexAtLocation, selectHex, () => {
+    clearSelection();
+    $("selection-empty").textContent = map.getZoom() < 6 ?
+      "Aproxime mais o mapa para visualizar e selecionar um hexágono." :
+      "Nenhum hexágono colorido neste ponto.";
   });
 
   async function loadPeriod(days) {

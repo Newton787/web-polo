@@ -8,6 +8,7 @@
   <script type="module">
     import { anomalyColor, hexAt, hexCenter, hexVertices } from "../assets/js/grid.js";
     import { fireAgeBand } from "../assets/js/fire-age.js";
+    import { prioritizeHexClicks } from "../assets/js/anomaly-interaction.js";
     const result = document.getElementById("result");
     try {
       if (!window.proj4) throw new Error("proj4 could not be loaded");
@@ -42,6 +43,38 @@
           anomalyColor([2, 1, 1, 100]) !== "#e2a04b") {
         throw new Error("Anomaly color mismatch");
       }
+      const container = document.createElement("div");
+      const layer = document.createElement("div");
+      const control = document.createElement("button");
+      control.className = "leaflet-control";
+      container.append(layer, control);
+      let active = true, dragged = false, selections = 0, misses = 0, layerClicks = 0, zooms = 0;
+      const map = {
+        getContainer: () => container,
+        mouseEventToLatLng: (event) => ({ lng: event.clientX }),
+        dragging: { moved: () => dragged },
+      };
+      prioritizeHexClicks(map, () => active, (point) => point.lng === 10 ? { id: "hex" } : null,
+        (hit) => { if (hit.id !== "hex") throw new Error("Wrong hexagon"); selections++; }, () => { misses++; });
+      layer.addEventListener("click", (click) => { if (active && !dragged && misses !== 1) throw new Error("Miss must clear selection before lower layers"); layerClicks++; click.stopPropagation(); });
+      container.addEventListener("dblclick", () => { zooms++; });
+      const event = (type, x, options = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, ...options });
+      layer.dispatchEvent(event("click", 10, { shiftKey: true }));
+      if (selections !== 1 || layerClicks !== 0) throw new Error("Hexagon must take priority over underlying selections");
+      if (layer.dispatchEvent(event("dblclick", 10)) || zooms !== 0) throw new Error("Double-click on a hexagon must not zoom");
+      layer.dispatchEvent(event("click", 20));
+      layer.dispatchEvent(event("dblclick", 20));
+      if (layerClicks !== 1 || zooms !== 1 || misses !== 1) throw new Error("Clicks outside a hexagon must reach underlying interactions");
+      active = false;
+      layer.dispatchEvent(event("click", 10));
+      active = true;
+      dragged = true;
+      layer.dispatchEvent(event("click", 10));
+      dragged = false;
+      let controlClicks = 0;
+      control.addEventListener("click", () => { controlClicks++; });
+      control.dispatchEvent(event("click", 10));
+      if (selections !== 1 || layerClicks !== 3 || controlClicks !== 1) throw new Error("Other modes, drags and controls must remain unaffected");
       const end = Date.parse("2026-12-07T12:00:00Z");
       for (const [hours, expected] of [[0,"6h"],[5.999,"6h"],[6,"12h"],[12,"24h"],[24,"3d"],[72,"7d"],[168,"15d"],[360,"30d"],[720,"90d"],[2159.999,"90d"]]) {
         if (fireAgeBand(end - hours * 3600000, end) !== expected) throw new Error(`Incorrect age band: ${hours}`);
