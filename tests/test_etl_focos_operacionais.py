@@ -1,5 +1,6 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+import gzip
 import json
 from pathlib import Path
 import tempfile
@@ -10,6 +11,7 @@ from pyproj import Transformer
 from shapely.geometry import box
 
 from scripts.etl_focos_operacionais import annual_older_urls, enrich, load_records, merge_sources, monthly_urls, run, source_urls
+from scripts.historico_focos_mensais import aggregate_year, combine, territory_hash
 from scripts.prepare_base_layers import prepare
 from tests import test_prepare_base_layers
 
@@ -148,6 +150,51 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         csv = b"id,lat,lon,satelite,data_hora_gmt\none,0,-54,NOAA-20,2026-10-01 06:00:00\n"
         with self.assertRaisesRegex(ValueError, "fora do mês"):
             load_records([csv], "monthly", self.end - timedelta(days=90), self.end, expected_months=["202609"])
+
+    def test_historical_availability_and_overlapping_memberships(self):
+        boundary = gpd.GeoSeries([box(-55, -1, -53, 1)], crs=4326).to_crs(5880).iloc[0]
+        layers = {
+            kind: gpd.GeoDataFrame(
+                {"area_id": ["a", "b"]},
+                geometry=[box(-55, -1, -53, 1), box(-54.5, -.5, -53.5, .5)],
+                crs=4326,
+            ).to_crs(5880)
+            for kind in ("estados", "municipios", "ucs", "tis")
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "historico.csv"
+            lines = ["DataHora,Satelite,Latitude,Longitude"]
+            lines += [f"2025-01-{day:02d} 12:00:00,NOAA-20,0,-54" for day in range(1, 32)]
+            lines += [f"2025-01-{day:02d} 12:00:00,NOAA-21,0,-54" for day in range(1, 31)]
+            lines += [f"2025-02-{day:02d} 12:00:00,NOAA-20,0,-52" for day in range(1, 29)]
+            path.write_text("\n".join(lines), encoding="utf-8")
+            result = aggregate_year([(path, date(2025, 1, 1), date(2025, 12, 31))], 2025, boundary, layers)
+        january = result["months"][0]["satellites"]
+        self.assertTrue(january["NOAA-20"]["available"])
+        self.assertFalse(january["NOAA-21"]["available"])
+        self.assertEqual(january["NOAA-21"]["observed_days"], 30)
+        self.assertEqual(january["NOAA-20"]["ucs"], [[["a", "b"], 31]])
+        february = result["months"][1]["satellites"]["NOAA-20"]
+        self.assertTrue(february["available"])
+        self.assertEqual(february["total"], 0)
+        self.assertFalse(result["months"][2]["satellites"]["NOAA-20"]["available"])
+
+    def test_historical_snapshots_must_match_territory(self):
+        boundary = box(0, 0, 1, 1)
+        layers = {kind: gpd.GeoDataFrame({"area_id": ["1"]}, geometry=[boundary], crs=5880)
+                  for kind in ("estados", "municipios", "ucs", "tis")}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for year in range(2016, 2026):
+                with gzip.open(root / f"focos_historicos_{year}.json.gz", "wt", encoding="utf-8") as file:
+                    json.dump({"year": year, "version": 1, "territory_sha256": territory_hash(boundary, layers)}, file)
+            with patch("scripts.historico_focos_mensais.load_areas", return_value=(boundary, layers, {})):
+                combine(root, None, root, 2026)
+                self.assertEqual(len(json.loads((root / "focos_historicos.json").read_text(encoding="utf-8"))["years"]), 10)
+                with gzip.open(root / "focos_historicos_2025.json.gz", "wt", encoding="utf-8") as file:
+                    json.dump({"year": 2025, "version": 1, "territory_sha256": "wrong"}, file)
+                with self.assertRaisesRegex(ValueError, "incompatível"):
+                    combine(root, None, root, 2026)
 
 
 if __name__ == "__main__":

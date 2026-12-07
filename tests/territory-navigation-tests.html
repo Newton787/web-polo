@@ -5,14 +5,14 @@
   <output id="result">RUNNING</output>
   <nav id="territory-breadcrumb"></nav>
   <section id="territory-menu" hidden></section>
-  <select id="fires-satellite"><option value="ambos">Ambos</option><option value="NOAA-20">NOAA-20</option></select>
+  <select id="fires-satellite"><option value="ambos">Ambos</option><option value="NOAA-20">NOAA-20</option><option value="NOAA-21">NOAA-21</option></select>
   <button id="fires-band-only" aria-pressed="false"></button>
   <button data-fire-window="12h"></button><button data-fire-window="24h"></button>
   <p id="fires-status"></p><p id="territory-status"></p><p id="boundary-status" hidden></p>
   <span id="territory-total"></span><span id="territory-sensors"></span>
   <span id="map-place"></span><span id="map-description"></span>
   <h3 id="territory-list-title"></h3><div id="territory-list"></div>
-  <p id="monthly-status"></p><div id="monthly-list"></div>
+  <p id="monthly-status"></p><div id="monthly-list"></div><p id="monthly-baseline-status"></p>
   <div id="overlay"></div>
   <script type="module">
     import { initOperationalFires } from "../assets/js/operational-fires.js";
@@ -76,9 +76,28 @@
       year: annualYear, end_utc_inclusive: `${annualYear}-01-31T23:59:00Z`,
       months: [{ month: 1, satellites: annualSatellites }],
     };
+    const historical = {
+      years: Array.from({ length: 10 }, (_, index) => ({
+        year: annualYear - 10 + index,
+        months: Array.from({ length: 12 }, (_, monthIndex) => ({
+          month: monthIndex + 1,
+          satellites: Object.fromEntries(["NOAA-20", "NOAA-21"].map((sensor) => {
+            const available = monthIndex === 0 && (index === 9 || (index === 8 && sensor === "NOAA-20"));
+            const factor = index === 8 ? 2 : 1;
+            const original = annualSatellites[sensor];
+            const stats = { available, observed_days: available ? 31 : 0, total: original.total * factor };
+            for (const kind of ["estados", "municipios", "ucs", "tis"]) {
+              stats[kind] = original[kind].map(([ids, count]) => [ids, count * factor]);
+            }
+            return [sensor, stats];
+          })),
+        })),
+      })),
+    };
     window.fetch = async (path) => {
       let payload = fires;
       if (path.includes("focos_mensais")) payload = annual;
+      else if (path.includes("focos_historicos")) payload = historical;
       else if (path.includes("territorios_focos")) payload = catalog;
       else if (path.includes("limites_estados")) payload = states;
       else if (path.includes("limites_municipios")) payload = municipalities;
@@ -233,6 +252,7 @@
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre UCs deve ser contado uma única vez.");
       assert(document.getElementById("monthly-list").textContent.includes("3"), "Série anual deve contar uma vez focos em UCs sobrepostas.");
+      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (1 ano)", "Média combinada deve usar anos com ambos os sensores e contar a união de UCs.");
       assert(document.getElementById("territory-list-title").textContent === "UNIDADES DE CONSERVAÇÃO", "Lista deve mostrar UCs.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Área menor")).style.getPropertyValue("--bar-width") === "50%", "Barra deve ser proporcional ao maior valor.");
       document.getElementById("fires-satellite").value = "NOAA-20";
@@ -240,6 +260,14 @@
       assert(total() === "2", "O filtro por satélite deve respeitar a união selecionada.");
       assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).style.getPropertyValue("--bar-width") === "50%", "Barras devem acompanhar o filtro de satélite.");
       assert(document.getElementById("monthly-list").textContent.includes("2"), "Série anual deve acompanhar o filtro de satélite.");
+      assert(document.querySelector(".monthly-row small").textContent === "Média: 3 (2 anos)", "Média deve acompanhar satélite e usar apenas anos disponíveis.");
+      assert(document.querySelector(".monthly-row").style.getPropertyValue("--average-width") === "100%", "Barras devem usar a mesma escala.");
+      historical.years[9].months[0].satellites["NOAA-21"].available = false;
+      document.getElementById("fires-satellite").value = "NOAA-21";
+      document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
+      assert(document.querySelector(".monthly-row small").textContent === "Média: —" &&
+        document.querySelector(".monthly-row").dataset.average === "none", "Sem anos disponíveis, não mostrar média zero ou barra vazada.");
+      historical.years[9].months[0].satellites["NOAA-21"].available = true;
       document.getElementById("fires-satellite").value = "ambos";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).click();

@@ -101,6 +101,27 @@ jobs:
           gh release download polo-territorios-v1 --pattern territorios_operacionais.gpkg.gz --dir data/cache
           gzip -dc data/cache/territorios_operacionais.gpkg.gz > data/cache/territorios_operacionais.gpkg
           python -c "import sqlite3; c=sqlite3.connect('data/cache/territorios_operacionais.gpkg'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
+      - name: Preparar médias mensais históricas
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="polo-focos-historicos-v1"
+          mkdir -p data/cache/historico-mensal
+          gh release view "$tag" --json assets --jq '.assets[].name' > data/cache/historico-assets.txt
+          year="$(date -u +%Y)"
+          for ((y=year-10; y<year; y++)); do
+            asset="focos_historicos_${y}.json.gz"
+            if grep -Fxq "$asset" data/cache/historico-assets.txt; then
+              gh release download "$tag" --pattern "$asset" --dir data/cache/historico-mensal
+            elif (( y == year-1 )); then
+              python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --download-year "$y" --output-dir data/cache/historico-mensal
+              gh release upload "$tag" "data/cache/historico-mensal/$asset"
+            else
+              echo "Agregado histórico ausente: $asset." >&2
+              exit 1
+            fi
+          done
+          python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --combine data/cache/historico-mensal --current-year "$year" --output-dir data/live
       - name: Atualizar focos operacionais
         run: python scripts/etl_focos_operacionais.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
       - name: Preparar o site
@@ -111,7 +132,7 @@ jobs:
           cp index.html _site/
           cp -R assets _site/assets
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
-          cp data/live/focos_*.geojson data/live/focos_mensais.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/limites_ucs.geojson data/live/limites_tis.geojson data/live/territorios_focos.json _site/data/live/
+          cp data/live/focos_*.geojson data/live/focos_mensais.json data/live/focos_historicos.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/limites_ucs.geojson data/live/limites_tis.geojson data/live/territorios_focos.json _site/data/live/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

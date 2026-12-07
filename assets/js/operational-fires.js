@@ -2,6 +2,7 @@ import { fireAgeBand, FIRE_AGE_BANDS } from "./fire-age.js";
 
 const $ = (id) => document.getElementById(id);
 const formatNumber = new Intl.NumberFormat("pt-BR");
+const formatAverage = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const formatTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" });
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Manaus";
 const formatLocalTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: localZone });
@@ -31,6 +32,7 @@ export function initOperationalFires(map, L) {
   let catalog;
   let data;
   let annualData;
+  let historicalData;
   let currentWindow = "7d";
   let bandOnly = false;
   let request;
@@ -306,26 +308,86 @@ export function initOperationalFires(map, L) {
     list.replaceChildren();
     if (!annualData) return;
     const sensors = satellite.value === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite.value];
-    const values = annualData.months.map(({ satellites }) => sensors.reduce((sum, sensor) => {
-      const month = satellites[sensor];
-      if (selection.kind === "amazonia") return sum + month.total;
-      return sum + month[selection.kind].reduce((subtotal, [ids, count]) =>
-        subtotal + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
-    }, 0));
-    const max = Math.max(0, ...values);
+    const countSelection = (stats) => selection.kind === "amazonia" ? stats.total :
+      stats[selection.kind].reduce((sum, [ids, count]) =>
+        sum + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
+    const values = annualData.months.map(({ satellites }) =>
+      sensors.reduce((sum, sensor) => sum + countSelection(satellites[sensor]), 0));
+    const averages = annualData.months.map(({ month }) => {
+      if (!historicalData) return null;
+      const years = historicalData.years.filter((year) =>
+        sensors.every((sensor) => year.months[month - 1].satellites[sensor].available));
+      if (!years.length) return { value: null, years: [] };
+      return {
+        value: years.reduce((sum, year) => sum + sensors.reduce((subtotal, sensor) =>
+          subtotal + countSelection(year.months[month - 1].satellites[sensor]), 0), 0) / years.length,
+        years: years.map((year) => year.year),
+      };
+    });
+    const max = Math.max(0, ...values, ...averages.map((average) => average?.value ?? 0));
     const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" });
     annualData.months.forEach(({ month }, index) => {
       const row = document.createElement("div");
       row.className = "monthly-row";
       row.style.setProperty("--bar-width", `${max ? 100 * values[index] / max : 0}%`);
+      const average = averages[index];
+      row.dataset.average = average?.value == null ? "none" : "available";
+      row.style.setProperty("--average-width", `${max && average?.value != null ? 100 * average.value / max : 0}%`);
       const name = document.createElement("span");
       name.textContent = monthName.format(new Date(Date.UTC(annualData.year, month - 1, 1)));
-      const count = document.createElement("span");
+      const numbers = document.createElement("span");
+      numbers.className = "monthly-values";
+      const count = document.createElement("strong");
       count.textContent = formatNumber.format(values[index]);
-      row.append(name, count);
+      const mean = document.createElement("small");
+      mean.textContent = `Média: ${average?.value == null ? "—" : formatAverage.format(average.value)}`;
+      if (average?.years.length) {
+        mean.textContent += ` (${average.years.length} ${average.years.length === 1 ? "ano" : "anos"})`;
+        row.title = `Anos da média: ${average.years.join(", ")}.`;
+      } else if (historicalData) {
+        row.title = "Nenhum ano com registros diários dos satélites selecionados neste mês.";
+      }
+      row.setAttribute("aria-label", `${name.textContent}: ${formatNumber.format(values[index])} focos no ano corrente. ${mean.textContent}. ${row.title}`);
+      numbers.append(count, mean);
+      row.append(name, numbers);
       list.append(row);
     });
     $("monthly-status").textContent = `${annualData.year} · até ${formatTime.format(new Date(annualData.end_utc_inclusive))} UTC`;
+  }
+
+  function validStats(stats) {
+    return stats && Number.isSafeInteger(stats.total) && stats.total >= 0 && areaKinds.every((kind) =>
+      Array.isArray(stats[kind]) && !stats[kind].some((group) => !Array.isArray(group) || group.length !== 2 ||
+        !Array.isArray(group[0]) || group[0].some((id) => typeof id !== "string") ||
+        !Number.isSafeInteger(group[1]) || group[1] <= 0) &&
+      stats[kind].reduce((sum, group) => sum + group[1], 0) === stats.total);
+  }
+
+  async function loadHistorical() {
+    const status = $("monthly-baseline-status");
+    try {
+      const next = await fetchJSON("./data/live/focos_historicos.json");
+      const year = new Date().getUTCFullYear();
+      if (!Array.isArray(next.years) || next.years.length !== 10 || next.years.some((item, index) =>
+        item.year !== year - 10 + index || !Array.isArray(item.months) || item.months.length !== 12 ||
+        item.months.some((month, monthIndex) => month.month !== monthIndex + 1 ||
+          ["NOAA-20", "NOAA-21"].some((sensor) => {
+            const stats = month.satellites?.[sensor];
+            const days = new Date(Date.UTC(item.year, month.month, 0)).getUTCDate();
+            return !validStats(stats) || typeof stats.available !== "boolean" ||
+              !Number.isInteger(stats.observed_days) || stats.observed_days < 0 || stats.observed_days > days ||
+              (stats.available && stats.observed_days !== days);
+          })))) throw new Error("Formato ou período do histórico inválido.");
+      historicalData = next;
+      status.classList.remove("error");
+      status.textContent = `Média de ${year - 10}–${year - 1}: apenas meses com registros em todos os dias para os satélites selecionados; os anos podem variar por mês. Registros diários não garantem cobertura completa. Mês corrente parcial é comparado a meses históricos completos.`;
+      renderAnnual();
+    } catch (error) {
+      historicalData = undefined;
+      status.classList.add("error");
+      status.textContent = `Média histórica indisponível: ${error.message}`;
+      renderAnnual();
+    }
   }
 
   async function loadAnnual() {
@@ -336,11 +398,7 @@ export function initOperationalFires(map, L) {
           !Array.isArray(next.months) || next.months.length !== end.getUTCMonth() + 1 ||
           next.months.some((month, index) => month.month !== index + 1 || ["NOAA-20", "NOAA-21"].some((sensor) => {
             const stats = month.satellites?.[sensor];
-            return !stats || !Number.isSafeInteger(stats.total) || stats.total < 0 || areaKinds.some((kind) =>
-              !Array.isArray(stats[kind]) || stats[kind].some((group) => !Array.isArray(group) || group.length !== 2 ||
-                !Array.isArray(group[0]) || group[0].some((id) => typeof id !== "string") ||
-                !Number.isSafeInteger(group[1]) || group[1] <= 0) ||
-              stats[kind].reduce((sum, group) => sum + group[1], 0) !== stats.total);
+            return !validStats(stats);
           }))) throw new Error("Formato da distribuição mensal inválido.");
       if (next.year !== new Date().getUTCFullYear()) throw new Error("Dados do ano corrente ainda indisponíveis.");
       annualData = next;
@@ -713,6 +771,7 @@ export function initOperationalFires(map, L) {
   loadTerritories();
   load();
   loadAnnual();
+  loadHistorical();
   return {
     setVisible(value) {
       visible = value;
