@@ -34,7 +34,7 @@ export function initOperationalFires(map, L) {
   let municipalities;
   let stateLayer;
   let municipalityLayer;
-  let selection = { kind: "amazonia", id: "", name: "Amazônia Legal" };
+  let selection = { kind: "amazonia", ids: new Set(), name: "Amazônia Legal" };
   let stateSelection = null;
   let selectionVersion = 0;
   let selectedEntries = [];
@@ -133,21 +133,6 @@ export function initOperationalFires(map, L) {
     breadcrumb.lastElementChild.focus();
   }
 
-  function chooseArea(kind, item) {
-    finishMenuSelection(() => {
-      if (kind === "estados") selectState(item.id, true);
-      else if (kind === "municipios") selectMunicipality(item.id, true);
-      else {
-        selectionVersion += 1;
-        stateSelection = null;
-        if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
-        territoryStatus.classList.remove("error");
-        territoryStatus.textContent = "Contagem por área; o limite dessa área ainda não é exibido.";
-        setSelection(kind, item.id, item.nome);
-      }
-    });
-  }
-
   const categoryNames = {
     estados: "Estados", municipios: "Municípios",
     ucs: "Unidades de conservação", tis: "Terras indígenas",
@@ -164,8 +149,22 @@ export function initOperationalFires(map, L) {
     search.placeholder = "Buscar território";
     search.setAttribute("aria-label", `Buscar em ${heading.textContent}`);
     territoryMenu.append(search);
+    const draft = new Set(selection.kind === kind ? selection.ids : []);
+    const summary = document.createElement("p");
+    summary.className = "territory-menu-summary";
+    summary.setAttribute("aria-live", "polite");
     const list = document.createElement("div");
     list.className = "territory-menu-list";
+    const actions = document.createElement("div");
+    actions.className = "territory-menu-actions";
+    const clear = menuButton("Limpar seleção", () => { draft.clear(); updateList(); updateSummary(); });
+    const apply = menuButton("Aplicar seleção", () => finishMenuSelection(() => selectAreas(kind, draft)));
+    function updateSummary() {
+      summary.textContent = `${formatNumber.format(draft.size)} selecionado(s). Um tipo de território por vez.`;
+      apply.disabled = draft.size === 0;
+      clear.disabled = draft.size === 0;
+    }
+    actions.append(clear, apply);
     const items = catalog[kind]
       .filter((item) => !stateId || item.uf === stateId)
       .slice().sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
@@ -176,7 +175,19 @@ export function initOperationalFires(map, L) {
         const suffix = item.uf || item.esfera;
         const label = `${item.nome}${suffix ? ` — ${suffix}` : ""} (${item.id})`;
         if (!label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").includes(query)) continue;
-        list.append(menuButton(label, () => chooseArea(kind, item)));
+        const row = document.createElement("label");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = draft.has(item.id);
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) draft.add(item.id);
+          else draft.delete(item.id);
+          updateSummary();
+        });
+        const name = document.createElement("span");
+        name.textContent = label;
+        row.append(checkbox, name);
+        list.append(row);
       }
       if (!list.childElementCount) {
         const empty = document.createElement("p");
@@ -185,8 +196,9 @@ export function initOperationalFires(map, L) {
       }
     }
     search.addEventListener("input", updateList);
-    territoryMenu.append(list);
+    territoryMenu.append(summary, list, actions);
     updateList();
+    updateSummary();
     search.focus();
   }
 
@@ -217,7 +229,7 @@ export function initOperationalFires(map, L) {
         const id = stateSelection.id;
         finishMenuSelection(() => selectState(id, true));
       }));
-    } else if (selection.kind === "municipios") showAreaList("municipios", stateSelection.id);
+    } else if (selection.kind === "municipios") showAreaList("municipios", stateSelection?.id);
     else showAreaList(selection.kind);
   }
 
@@ -233,7 +245,7 @@ export function initOperationalFires(map, L) {
     }
     addLevel("Amazônia Legal", "root");
     if (stateSelection) addLevel(stateSelection.name, "state");
-    if (selection.kind !== "amazonia" && selection.kind !== "estados") addLevel(selection.name, "selected");
+    if (selection.kind !== "amazonia" && (selection.kind !== "estados" || !stateSelection)) addLevel(selection.name, "selected");
   }
 
   function renderTerritory(counts, selectedCount, sensorCounts) {
@@ -271,7 +283,7 @@ export function initOperationalFires(map, L) {
         for (const kind of areaKinds) {
           for (const id of entry.properties.areas[kind]) counts[kind].set(id, (counts[kind].get(id) || 0) + 1);
         }
-        if (selection.kind !== "amazonia" && !entry.properties.areas[selection.kind].includes(selection.id)) continue;
+        if (selection.kind !== "amazonia" && !entry.properties.areas[selection.kind].some((id) => selection.ids.has(id))) continue;
         selectedEntries.push(entry);
         sensorCounts[entry.properties.satellite] += 1;
       }
@@ -288,12 +300,13 @@ export function initOperationalFires(map, L) {
   }
 
   function stateStyle(feature) {
-    const active = stateSelection && feature.properties.abbrev_state === stateSelection.id;
+    const active = (stateSelection && feature.properties.abbrev_state === stateSelection.id) ||
+      (selection.kind === "estados" && selection.ids.has(feature.properties.abbrev_state));
     return { color: active ? "#f0f3f6" : "#9ca9b9", weight: active ? 2 : 1, fillOpacity: 0, pane: "territoryPane" };
   }
 
   function municipalityStyle(feature) {
-    const active = selection.kind === "municipios" && String(feature.properties.code_muni) === selection.id;
+    const active = selection.kind === "municipios" && selection.ids.has(String(feature.properties.code_muni));
     return { color: active ? "#ff5252" : "#9ca9b9", weight: active ? 2 : 0.7, fillOpacity: active ? 0.08 : 0, fillColor: "#ff5252", pane: "territoryPane" };
   }
 
@@ -302,8 +315,8 @@ export function initOperationalFires(map, L) {
     if (municipalityLayer) municipalityLayer.setStyle(municipalityStyle);
   }
 
-  function setSelection(kind, id, name) {
-    selection = { kind, id, name };
+  function setSelection(kind, ids, name) {
+    selection = { kind, ids: new Set(ids), name };
     renderBreadcrumb();
     refreshStyles();
     render();
@@ -313,13 +326,13 @@ export function initOperationalFires(map, L) {
     selectionVersion += 1;
     stateSelection = null;
     if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
-    setSelection("amazonia", "", "Amazônia Legal");
+    setSelection("amazonia", [], "Amazônia Legal");
     territoryStatus.classList.remove("error");
     if (states) territoryStatus.textContent = "Selecione um estado no mapa ou na lista.";
     if (zoom && stateLayer) map.fitBounds(stateLayer.getBounds(), { padding: [20, 20] });
   }
 
-  async function showMunicipalities(stateId, version, zoomId) {
+  async function showMunicipalities(stateIds, version, zoomIds) {
     territoryStatus.textContent = "Carregando municípios…";
     try {
       if (!municipalities) municipalities = await fetchJSON("./data/live/limites_municipios.geojson");
@@ -328,19 +341,19 @@ export function initOperationalFires(map, L) {
       if (municipalityLayer) map.removeLayer(municipalityLayer);
       municipalityLayer = L.geoJSON(municipalities, {
         pane: "territoryPane",
-        filter: (feature) => feature.properties.abbrev_state === stateId,
+        filter: (feature) => stateIds.has(feature.properties.abbrev_state),
         style: municipalityStyle,
         onEachFeature: (feature, layer) => layer.on("click", (event) => {
           L.DomEvent.stopPropagation(event.originalEvent);
           if (!showPoint(event.containerPoint)) selectMunicipality(String(feature.properties.code_muni), true);
         }),
       }).addTo(map);
-      if (!municipalityLayer.getLayers().length) throw new Error(`Nenhum limite municipal encontrado para ${stateId}.`);
+      if (!municipalityLayer.getLayers().length) throw new Error("Nenhum limite municipal encontrado para os estados selecionados.");
       territoryStatus.textContent = "Selecione um município no mapa ou na lista.";
-      if (zoomId) {
-        const target = municipalityLayer.getLayers().find((layer) => String(layer.feature.properties.code_muni) === zoomId);
-        if (!target) throw new Error("Limite do município selecionado não encontrado.");
-        map.fitBounds(target.getBounds(), { padding: [20, 20] });
+      if (zoomIds.size) {
+        const targets = municipalityLayer.getLayers().filter((layer) => zoomIds.has(String(layer.feature.properties.code_muni)));
+        if (targets.length !== zoomIds.size) throw new Error("Limite de município selecionado não encontrado.");
+        fitLayers(targets);
       }
     } catch (error) {
       if (version !== selectionVersion) return;
@@ -360,12 +373,12 @@ export function initOperationalFires(map, L) {
     stateSelection = { id, name: item.nome };
     const version = ++selectionVersion;
     territoryStatus.classList.remove("error");
-    setSelection("estados", id, item.nome);
+    setSelection("estados", [id], item.nome);
     if (zoom && stateLayer) {
       const target = stateLayer.getLayers().find((layer) => layer.feature.properties.abbrev_state === id);
       if (target) map.fitBounds(target.getBounds(), { padding: [20, 20] });
     }
-    showMunicipalities(id, version, null);
+    showMunicipalities(new Set([id]), version, new Set());
   }
 
   function selectMunicipality(id, zoom) {
@@ -381,8 +394,62 @@ export function initOperationalFires(map, L) {
     stateSelection = { id: state.id, name: state.nome };
     const version = ++selectionVersion;
     territoryStatus.classList.remove("error");
-    setSelection("municipios", id, item.nome);
-    showMunicipalities(state.id, version, zoom ? id : null);
+    setSelection("municipios", [id], item.nome);
+    showMunicipalities(new Set([state.id]), version, new Set(zoom ? [id] : []));
+  }
+
+  function fitLayers(layers) {
+    const bounds = L.latLngBounds();
+    for (const layer of layers) bounds.extend(layer.getBounds());
+    map.fitBounds(bounds, { padding: [20, 20] });
+  }
+
+  function selectAreas(kind, ids) {
+    const items = catalog[kind].filter((item) => ids.has(item.id));
+    if (!items.length || items.length !== ids.size) {
+      territoryStatus.textContent = "Seleção territorial inválida.";
+      territoryStatus.classList.add("error");
+      return;
+    }
+    if (items.length === 1 && kind === "estados") { selectState(items[0].id, true); return; }
+    if (items.length === 1 && kind === "municipios") { selectMunicipality(items[0].id, true); return; }
+    let stateIds;
+    let parentState = null;
+    if (kind === "municipios") {
+      stateIds = new Set(items.map((item) => item.uf));
+      if (stateIds.has(undefined) || [...stateIds].some((id) => !catalog.estados.some((state) => state.id === id))) {
+        territoryStatus.textContent = "Estado de município selecionado não encontrado.";
+        territoryStatus.classList.add("error");
+        return;
+      }
+      if (stateIds.size === 1) parentState = catalog.estados.find((state) => state.id === items[0].uf);
+    }
+    const version = ++selectionVersion;
+    if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
+    stateSelection = parentState ? { id: parentState.id, name: parentState.nome } : null;
+    territoryStatus.classList.remove("error");
+    const name = items.length === 1 ? items[0].nome : `${formatNumber.format(items.length)} ${categoryNames[kind].toLocaleLowerCase("pt-BR")}`;
+    setSelection(kind, ids, name);
+    if (kind === "municipios") {
+      showMunicipalities(stateIds, version, new Set(ids));
+    } else if (kind === "estados") {
+      const targets = stateLayer.getLayers().filter((layer) => ids.has(layer.feature.properties.abbrev_state));
+      if (targets.length !== ids.size) {
+        territoryStatus.classList.add("error");
+        territoryStatus.textContent = "Limite de estado selecionado não encontrado.";
+        return;
+      }
+      territoryStatus.textContent = "Estados selecionados. Escolha um estado para navegar pelos municípios.";
+      fitLayers(targets);
+    } else {
+      if (data && selectedEntries.length) {
+        map.fitBounds(L.latLngBounds(selectedEntries.map((entry) => [entry.lat, entry.lon])), { padding: [20, 20], maxZoom: 9 });
+        territoryStatus.textContent = "Mapa ajustado aos focos selecionados; os limites dessas áreas ainda não são exibidos.";
+      } else {
+        territoryStatus.textContent = data ? "Nenhum foco na seleção; os limites dessas áreas ainda não são exibidos." :
+          "Limites dessas áreas ainda não são exibidos; aguarde o carregamento dos focos.";
+      }
+    }
   }
 
   async function loadTerritories() {

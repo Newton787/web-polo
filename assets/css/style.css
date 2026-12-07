@@ -156,8 +156,16 @@ h1 span { color: var(--text-secondary); }
 .territory-menu strong { padding: 8px; font-size: 12px; }
 .territory-menu button { width: 100%; padding: 10px; text-align: left; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); cursor: pointer; }
 .territory-menu button:hover, .territory-menu button:focus-visible { background: var(--bg-hover); }
-.territory-menu input { width: 100%; min-height: 40px; padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--input-background); color: var(--text-primary); }
+.territory-menu input[type="search"] { width: 100%; min-height: 40px; padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--input-background); color: var(--text-primary); }
 .territory-menu-list { max-height: 35vh; overflow-y: auto; }
+.territory-menu-list label { display: flex; align-items: flex-start; gap: 9px; padding: 9px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.territory-menu-list label:hover { background: var(--bg-hover); }
+.territory-menu-list input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--brand-interactive); }
+.territory-menu-summary { margin: 0; font-size: 11px; }
+.territory-menu-actions { display: flex; gap: 6px; }
+.territory-menu-actions button { text-align: center; border: 1px solid var(--border-default); }
+.territory-menu-actions button:last-child { background: var(--button-pressed); border-color: var(--button-pressed); }
+.territory-menu-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .territory-menu p { color: var(--text-secondary); padding: 0 8px; }
 .territory-metrics { margin-top: 14px; }
 .territory-metrics strong { font-size: 17px; }
