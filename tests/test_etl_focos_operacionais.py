@@ -1,10 +1,17 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 
 import geopandas as gpd
+from pyproj import Transformer
 from shapely.geometry import box
 
-from scripts.etl_focos_operacionais import enrich, load_records, source_urls
+from scripts.etl_focos_operacionais import enrich, load_records, merge_sources, run, source_urls
+from scripts.prepare_base_layers import prepare
+from tests import test_prepare_base_layers
 
 
 class OperationalFireTests(unittest.TestCase):
@@ -13,11 +20,11 @@ class OperationalFireTests(unittest.TestCase):
 
     def test_recent_files_cover_publication_window_and_utc_day_boundary(self):
         daily, recent = source_urls(self.end)
-        self.assertEqual(len(daily), 8)
-        self.assertTrue(daily[0].endswith("20261130.csv"))
+        self.assertEqual(len(daily), 31)
+        self.assertTrue(daily[0].endswith("20261107.csv"))
         self.assertTrue(daily[-1].endswith("20261207.csv"))
-        self.assertEqual(len(recent), 37)
-        self.assertTrue(recent[0].endswith("20261207_0130.csv"))
+        self.assertEqual(len(recent), 73)
+        self.assertTrue(recent[0].endswith("20261206_1930.csv"))
         self.assertTrue(recent[-1].endswith("20261207_0730.csv"))
 
     def test_recent_filters_sensors_dates_and_deduplicates_without_frp(self):
@@ -64,6 +71,54 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(features[0]["properties"]["areas"]["ucs"], ["ucs-a", "ucs-b"])
         self.assertEqual(features[0]["properties"]["areas"]["tis"], ["tis-a", "tis-b"])
         self.assertEqual(features[0]["properties"]["frp"], 12.5)
+
+    def test_merge_prefers_daily_for_exact_duplicates_and_preserves_recent_only(self):
+        daily = b"id,lat,lon,satelite,data_hora_gmt,frp\none,-2,-54,NOAA-20,2026-12-07 06:00:00,12\n"
+        recent = b"lat,lon,satelite,data\n-2,-54,NOAA-20,2026-12-07 06:00:00\n-3,-54,NOAA-21,2026-12-07 06:10:00\n"
+        start = self.end - timedelta(hours=12)
+        merged = merge_sources(load_records([daily], "daily", start, self.end), load_records([recent], "recent", start, self.end))
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged.loc[merged.lat == -2, "frp"].iloc[0], 12)
+        self.assertTrue(merged.loc[merged.lat == -3, "frp"].isna().all())
+
+    def test_all_seven_windows_are_nested_and_use_exclusive_start(self):
+        lon, lat = Transformer.from_crs(5880, 4326, always_xy=True).transform(test_prepare_base_layers.X + 500, test_prepare_base_layers.Y + 500)
+        detections = [
+            ("a", "2026-12-07 07:00:00"), ("b", "2026-12-07 01:30:00"),
+            ("c", "2026-12-06 19:30:00"), ("d", "2026-12-05 07:30:00"),
+            ("e", "2026-11-27 07:30:00"), ("f", "2026-11-12 07:30:00"),
+        ]
+
+        def fake_fetch(urls):
+            outputs = []
+            for url in urls:
+                if "/diario/" in url:
+                    day = url[-12:-4]
+                    rows = ["id,lat,lon,satelite,data_hora_gmt"]
+                    rows += [f"{id},{lat},{lon},NOAA-20,{timestamp}" for id, timestamp in detections if timestamp[:10].replace("-", "") == day]
+                else:
+                    rows = ["lat,lon,satelite,data"]
+                    if url.endswith("20261207_0730.csv"):
+                        rows += [f"{lat},{lon},NOAA-20,2026-12-07 07:00:00", f"{lat},{lon},NOAA-21,2026-12-07 06:00:00"]
+                outputs.append(("\n".join(rows) + "\n").encode())
+            return outputs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            test_prepare_base_layers.PrepareBaseLayersTests().create_sources(root)
+            territory = root / "territories.gpkg"
+            prepare(root, None, territory, root / "base", 0)
+            with patch("scripts.etl_focos_operacionais.fetch_many", side_effect=fake_fetch):
+                run(territory, root / "live", self.end)
+            previous = set()
+            for label, count in zip(("6h", "12h", "24h", "3d", "7d", "15d", "30d"), (2, 3, 4, 5, 5, 6, 7)):
+                data = json.loads((root / "live" / f"focos_{label}.geojson").read_text(encoding="utf-8"))
+                ids = {feature["properties"]["id"] for feature in data["features"]}
+                self.assertEqual(len(ids), count, label)
+                self.assertTrue(previous.issubset(ids), label)
+                previous = ids
+            self.assertTrue((root / "live" / "limites_estados.geojson").is_file())
+            self.assertTrue((root / "live" / "limites_municipios.geojson").is_file())
 
 
 if __name__ == "__main__":

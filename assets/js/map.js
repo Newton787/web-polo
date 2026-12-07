@@ -49,7 +49,7 @@ function init() {
     tiles.addTo(map);
   }
   map.fitBounds([[-18.5, -74.5], [6.5, -43.0]], { padding: [20, 20] });
-  initOperationalFires(map, L);
+  const fires = initOperationalFires(map, L);
 
   const HexLayer = L.Layer.extend({
     onAdd(currentMap) {
@@ -64,6 +64,7 @@ function init() {
       currentMap.off("moveend zoomend resize", this.schedule, this);
       if (this.frame) cancelAnimationFrame(this.frame);
       this.canvas.remove();
+      $("map-hint").hidden = true;
     },
     setEntries(entries, failed = false) {
       this.entries = entries;
@@ -126,7 +127,7 @@ function init() {
       }
     },
   });
-  const hexLayer = new HexLayer().addTo(map);
+  const hexLayer = new HexLayer();
   let lookup = new Map();
 
   function clearSelection() {
@@ -136,6 +137,7 @@ function init() {
   }
 
   map.on("click", (event) => {
+    if (!map.hasLayer(hexLayer)) return;
     if (map.getZoom() < 9) {
       clearSelection();
       $("selection-empty").textContent = "Aproxime mais o mapa para selecionar um hexágono.";
@@ -218,14 +220,38 @@ function init() {
     }
   }
   for (const button of buttons) button.addEventListener("click", () => loadPeriod(Number(button.dataset.days)));
-  loadPeriod(7);
+  let anomalyLoaded = false;
+  for (const mode of ["fires", "anomaly"]) {
+    $(`mode-${mode}`).addEventListener("click", () => {
+      const anomaly = mode === "anomaly";
+      $("fire-panel").hidden = anomaly;
+      $("anomaly-panel").hidden = !anomaly;
+      for (const name of ["fires", "anomaly"]) {
+        const active = name === mode;
+        $(`mode-${name}`).classList.toggle("active", active);
+        $(`mode-${name}`).setAttribute("aria-pressed", String(active));
+      }
+      fires.setVisible(!anomaly);
+      if (anomaly) {
+        hexLayer.addTo(map);
+        if (!anomalyLoaded) { anomalyLoaded = true; loadPeriod(7); }
+      } else if (map.hasLayer(hexLayer)) {
+        map.removeLayer(hexLayer);
+      }
+    });
+  }
 }
 
 try {
   init();
 } catch (error) {
+  $("fires-status").classList.add("error");
+  $("fires-status").textContent = error.message;
+  $("territory-status").classList.add("error");
+  $("territory-status").textContent = "Mapa indisponível. Verifique a conexão e recarregue.";
   $("period-label").textContent = "Indisponível";
   $("load-status").classList.add("error");
   $("load-status").textContent = error.message;
   $("map-hint").textContent = "Mapa indisponível. Verifique a conexão e recarregue.";
+  $("map-hint").hidden = false;
 }

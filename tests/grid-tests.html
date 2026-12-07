@@ -7,6 +7,7 @@
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script type="module">
     import { anomalyColor, hexAt, hexCenter, hexVertices } from "../assets/js/grid.js";
+    import { fireAgeBand } from "../assets/js/fire-age.js";
     const result = document.getElementById("result");
     try {
       if (!window.proj4) throw new Error("proj4 could not be loaded");
@@ -41,6 +42,13 @@
           anomalyColor([2, 1, 1, 100]) !== "#e2a04b") {
         throw new Error("Anomaly color mismatch");
       }
+      const end = Date.parse("2026-12-07T12:00:00Z");
+      for (const [hours, expected] of [[6,"6h"],[6.001,"12h"],[12,"12h"],[24,"24h"],[72,"3d"],[168,"7d"],[360,"15d"],[720,"30d"]]) {
+        if (fireAgeBand(end - hours * 3600000, end) !== expected) throw new Error(`Incorrect age band: ${hours}`);
+      }
+      let rejected = false;
+      try { fireAgeBand(end + 1, end); } catch (error) { rejected = error instanceof RangeError; }
+      if (!rejected) throw new Error("Future detections must be rejected");
       result.textContent = "PASS";
     } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

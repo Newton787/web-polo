@@ -14,6 +14,11 @@ from urllib.request import urlopen
 import geopandas as gpd
 import pandas as pd
 
+if __package__:
+    from .prepare_base_layers import web_layer
+else:
+    from prepare_base_layers import web_layer
+
 
 DAILY_URL = "https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/diario/Brasil/"
 TEN_MINUTE_URL = "https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/10min/"
@@ -35,6 +40,15 @@ TERRITORY_LAYERS = {
     "municipios": "municipios",
     "ucs": "unidades_conservacao",
     "tis": "terras_indigenas",
+}
+WINDOWS = {
+    "6h": timedelta(hours=6),
+    "12h": timedelta(hours=12),
+    "24h": timedelta(hours=24),
+    "3d": timedelta(days=3),
+    "7d": timedelta(days=7),
+    "15d": timedelta(days=15),
+    "30d": timedelta(days=30),
 }
 
 
@@ -60,12 +74,12 @@ def fetch_many(urls):
 
 
 def source_urls(end):
-    first_day = (end - timedelta(days=7)).date()
+    first_day = (end - timedelta(days=30)).date()
     days = [(first_day + timedelta(days=i)) for i in range((end.date() - first_day).days + 1)]
     daily = [DAILY_URL + f"focos_diario_br_{day:%Y%m%d}.csv" for day in days]
     ten_min = [
         TEN_MINUTE_URL + f"focos_10min_{end - timedelta(minutes=10 * i):%Y%m%d_%H%M}.csv"
-        for i in range(36, -1, -1)
+        for i in range(72, -1, -1)
     ]
     return daily, ten_min
 
@@ -115,6 +129,17 @@ def load_records(contents, kind, start, end, expected_dates=None):
         if len(group[["lat", "lon", "satelite", "timestamp", *OPTIONAL_FIELDS]].drop_duplicates()) != 1:
             raise ValueError("Registros com o mesmo identificador possuem valores divergentes.")
     return result.drop_duplicates("id").reset_index(drop=True)
+
+
+def merge_sources(daily, recent):
+    keys = ["lat", "lon", "satelite", "timestamp"]
+    if daily.empty:
+        return recent.copy()
+    if recent.empty:
+        return daily.copy()
+    recent_only = recent.merge(daily[keys].drop_duplicates(), on=keys, how="left", indicator=True)
+    recent_only = recent_only.loc[recent_only["_merge"] == "left_only", recent.columns]
+    return pd.concat([daily, recent_only], ignore_index=True)
 
 
 def load_areas(path):
@@ -181,33 +206,46 @@ def run(territory, output_dir, end):
         raise ValueError("O instante final deve ser UTC e alinhado a 10 minutos.")
     daily_urls, recent_urls = source_urls(end)
     daily_dates = [datetime.strptime(url[-12:-4], "%Y%m%d").date() for url in daily_urls]
-    daily = load_records(fetch_many(daily_urls), "daily", end - timedelta(days=7), end, daily_dates)
-    recent = load_records(fetch_many(recent_urls), "recent", end - timedelta(hours=6), end)
+    daily = load_records(fetch_many(daily_urls), "daily", end - timedelta(days=30), end, daily_dates)
+    recent = load_records(fetch_many(recent_urls), "recent", end - timedelta(hours=12), end)
+    records = merge_sources(daily, recent)
     boundary, layers, catalog = load_areas(territory)
     output_dir.mkdir(parents=True, exist_ok=True)
-    for label, frame, start in (
-        ("7d", daily, end - timedelta(days=7)),
-        ("24h", daily.loc[daily.timestamp > end - timedelta(hours=24)], end - timedelta(hours=24)),
-        ("6h", recent, end - timedelta(hours=6)),
-    ):
-        features = enrich(frame, boundary, layers)
+    features = enrich(records, boundary, layers)
+    for label, duration in WINDOWS.items():
+        start = end - duration
+        selected = [
+            feature for feature in features
+            if datetime.fromisoformat(feature["properties"]["acq_datetime_utc"].replace("Z", "+00:00")) > start
+        ]
         result = {
             "type": "FeatureCollection",
             "metadata": {
                 "start_utc_exclusive": start.isoformat().replace("+00:00", "Z"),
                 "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
-                "source": "INPE BDQueimadas — arquivos de 10 minutos" if label == "6h" else "INPE BDQueimadas — arquivos diários",
+                "source": "INPE BDQueimadas — arquivos diários e de 10 minutos",
                 "provisional": True,
                 "coverage_note": "Registros podem chegar com atraso ou ser revisados; a existência dos arquivos não comprova completude.",
-                "identity_note": "Identificador derivado de sensor, data e coordenadas" if label == "6h" else "Identificador do arquivo diário INPE",
-                "source_files": recent_urls if label == "6h" else daily_urls,
-                "count": len(features),
+                "identity_note": "Arquivos de 10 minutos não têm ID; registros idênticos por sensor, horário e coordenadas são conciliados com os diários.",
+                "source_files": daily_urls + recent_urls,
+                "count": len(selected),
             },
-            "features": features,
+            "features": selected,
         }
         (output_dir / f"focos_{label}.geojson").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        logging.info("%s: %s focos", label, len(features))
+        logging.info("%s: %s focos", label, len(selected))
     (output_dir / "territorios_focos.json").write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    for kind, fields in (
+        ("estados", ("name_state", "abbrev_state")),
+        ("municipios", ("code_muni", "name_muni", "abbrev_state")),
+    ):
+        frame = gpd.read_file(territory, layer=TERRITORY_LAYERS[kind]).to_crs("EPSG:5880")
+        web, _ = web_layer(frame, fields, 100)
+        path = output_dir / f"limites_{kind}.geojson"
+        web.to_file(path, driver="GeoJSON", COORDINATE_PRECISION=6)
+        check = gpd.read_file(path)
+        if len(check) != len(web) or check.geometry.isna().any() or check.geometry.is_empty.any() or not check.geometry.is_valid.all():
+            raise ValueError(f"Limites de {kind} inválidos após serialização.")
 
 
 def export_operational_territory(source, destination):
