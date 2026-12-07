@@ -22,8 +22,9 @@
         { id: "1", nome: "Melgaço", uf: "PA" },
         { id: "2", nome: "Gurupá", uf: "PA" },
         { id: "3", nome: "Barão de Melgaço", uf: "MT" },
+        { id: "9", nome: "Sem focos", uf: "PA" },
       ],
-      ucs: [{ id: "4", nome: "Parque" }, { id: "6", nome: "Reserva" }],
+      ucs: [{ id: "4", nome: "Parque" }, { id: "6", nome: "Reserva" }, { id: "8", nome: "Área menor" }],
       tis: [{ id: "5", nome: "Terra indígena" }, { id: "7", nome: "Outra terra" }],
     };
     const states = {
@@ -38,7 +39,7 @@
       type: "FeatureCollection",
       metadata: { count: 4, start_utc_exclusive: "2026-01-01T00:00:00Z", end_utc_inclusive: "2026-01-08T00:00:00Z" },
       features: [
-        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T23:00:00Z", areas: { estados: ["PA"], municipios: ["1"], ucs: ["4", "6"], tis: ["5"] } } },
+        { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T23:00:00Z", areas: { estados: ["PA"], municipios: ["1"], ucs: ["4", "6", "8"], tis: ["5"] } } },
         { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T18:00:00Z", areas: { estados: ["PA"], municipios: ["2"], ucs: ["4"], tis: [] } } },
         { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-20", acq_datetime_utc: "2026-01-07T12:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: ["6"], tis: ["5", "7"] } } },
         { type: "Feature", geometry: { type: "Point", coordinates: [0, 0] }, properties: { satellite: "NOAA-21", acq_datetime_utc: "2026-01-07T00:00:00Z", areas: { estados: ["MT"], municipios: ["3"], ucs: [], tis: ["7"] } } },
@@ -145,12 +146,15 @@
       check("Gurupá — PA (2)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "2", "Municípios selecionados através da busca devem ser combinados.");
+      const rows = document.getElementById("territory-list");
+      assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Sem focos")).style.getPropertyValue("--bar-width") === "0%", "Município sem focos deve ter barra vazia.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Municípios");
       check("Gurupá — PA (2)");
       check("Barão de Melgaço — MT (3)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3" && path.textContent.includes("2 municípios"), "Municípios de estados diferentes devem ser combinados.");
+      assert(document.getElementById("territory-list-title").textContent === "MUNICÍPIOS", "Lista deve mostrar municípios de diferentes estados.");
       controller.setVisible(false);
       assert(path.hidden, "A navegação de focos deve ficar oculta na anomalia.");
       controller.setVisible(true);
@@ -160,11 +164,16 @@
       check("Reserva (6)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre UCs deve ser contado uma única vez.");
+      assert(document.getElementById("territory-list-title").textContent === "UNIDADES DE CONSERVAÇÃO", "Lista deve mostrar UCs.");
+      assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Área menor")).style.getPropertyValue("--bar-width") === "50%", "Barra deve ser proporcional ao maior valor.");
       document.getElementById("fires-satellite").value = "NOAA-20";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       assert(total() === "2", "O filtro por satélite deve respeitar a união selecionada.");
+      assert([...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).style.getPropertyValue("--bar-width") === "50%", "Barras devem acompanhar o filtro de satélite.");
       document.getElementById("fires-satellite").value = "ambos";
       document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
+      [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Parque")).click();
+      assert(total() === "2", "Seleção pela linha da UC deve funcionar.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Terras indígenas");
       assert(menu.querySelectorAll('input[type="checkbox"]:checked').length === 0, "Troca de tipo não deve misturar seleções.");
@@ -172,6 +181,9 @@
       check("Outra terra (7)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre TIs deve ser contado uma única vez.");
+      assert(document.getElementById("territory-list-title").textContent === "TERRAS INDÍGENAS", "Lista deve mostrar TIs.");
+      [...rows.querySelectorAll("button")].find((item) => item.textContent.startsWith("Outra terra")).click();
+      assert(total() === "2", "Seleção pela linha da TI deve funcionar.");
       clickText(path, "Amazônia Legal");
       clickText(menu, "Toda a Amazônia Legal");
       assert(document.getElementById("map-place").textContent === "Amazônia Legal", "Retorno ao nível inicial falhou.");
@@ -179,6 +191,11 @@
       period12.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
       assert(total() === "1" && document.getElementById("fires-status").textContent.includes("Faixa isolada"), "Ctrl + 12h deve exibir somente 6–12h.");
+      document.getElementById("fires-satellite").value = "NOAA-20";
+      document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
+      assert([...rows.querySelectorAll("button")].every((item) => item.style.getPropertyValue("--bar-width") === "0%"), "Lista sem focos deve ter somente barras vazias.");
+      document.getElementById("fires-satellite").value = "ambos";
+      document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
       document.getElementById("fires-band-only").click();
       assert(total() === "2", "O botão deve restaurar a janela acumulada.");
       document.getElementById("fires-band-only").click();

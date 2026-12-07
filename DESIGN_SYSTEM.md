@@ -44,6 +44,8 @@ favicon. Não distorcer nem recortar as marcas; preservar os originais.
   visível; o estado selecionado não depende apenas da cor.
 - Métricas: cartões em superfície, valores em tipografia de destaque e
   identificador em fonte monoespaçada.
+- Listas territoriais: barras no fundo das linhas proporcionais ao maior valor
+  da lista, com valores numéricos visíveis e barra vazia quando todos são zero.
 - Mapa: controles Leaflet, avisos e atribuição compatíveis com o tema, sem
   filtros nas imagens ou nos dados. A legenda preserva a paleta cartográfica.
 - Telas estreitas: mapa e painel empilhados; transições desativadas quando a

@@ -45,6 +45,7 @@
   --chart-blue: #38bdf8;
   --chart-purple: #a78bfa;
   --chart-pink: #f472b6;
+  --territory-bar: rgba(198, 40, 40, .35);
   --fire-6h: #ff5252;
   --fire-12h: #f97316;
   --fire-24h: #fbbf24;
@@ -173,8 +174,8 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .territory-metrics strong { font-size: 17px; }
 .territory-list-title { margin: 20px 0 8px; color: var(--text-secondary); font-size: 10px; letter-spacing: .12em; }
 .territory-list { display: grid; gap: 2px; max-height: 280px; overflow-y: auto; scrollbar-color: var(--bg-hover) var(--bg-secondary); scrollbar-width: thin; }
-.territory-list button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
-.territory-list button:hover { background: var(--bg-hover); }
+.territory-list button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background-color: var(--bg-surface); background-image: linear-gradient(to right, var(--territory-bar) 0, var(--territory-bar) var(--bar-width, 0%), transparent var(--bar-width, 0%)); color: var(--text-primary); cursor: pointer; }
+.territory-list button:hover { background-color: var(--bg-hover); }
 .territory-list button span:last-child { white-space: nowrap; font-family: var(--mono); }
 .fire-popup { color: var(--text-primary); line-height: 1.5; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--bg-elevated); color: var(--text-primary); }

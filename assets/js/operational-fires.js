@@ -258,19 +258,28 @@ export function initOperationalFires(map, L) {
     const list = $("territory-list");
     list.replaceChildren();
     if (!catalog) return;
-    const kind = stateSelection ? "municipios" : "estados";
-    $("territory-list-title").textContent = stateSelection ? `MUNICÍPIOS — ${stateSelection.id}` : "ESTADOS";
+    const kind = stateSelection ? "municipios" :
+      (selection.kind === "amazonia" || selection.kind === "estados" ? "estados" : selection.kind);
+    $("territory-list-title").textContent = stateSelection ? `MUNICÍPIOS — ${stateSelection.id}` : categoryNames[kind].toLocaleUpperCase("pt-BR");
     const items = catalog[kind].filter((item) => !stateSelection || item.uf === stateSelection.id);
     items.sort((a, b) => (counts[kind].get(b.id) || 0) - (counts[kind].get(a.id) || 0) || a.nome.localeCompare(b.nome, "pt-BR"));
+    const maxCount = items.length ? counts[kind].get(items[0].id) || 0 : 0;
     for (const item of items) {
       const button = document.createElement("button");
       button.type = "button";
       const name = document.createElement("span");
-      name.textContent = item.nome;
+      const suffix = kind === "municipios" && !stateSelection ? item.uf : kind === "ucs" ? item.esfera : null;
+      name.textContent = `${item.nome}${suffix ? ` — ${suffix}` : ""}`;
       const count = document.createElement("span");
-      count.textContent = data ? formatNumber.format(counts[kind].get(item.id) || 0) : "—";
+      const value = counts[kind].get(item.id) || 0;
+      count.textContent = data ? formatNumber.format(value) : "—";
+      button.style.setProperty("--bar-width", `${maxCount ? 100 * value / maxCount : 0}%`);
       button.append(name, count);
-      button.addEventListener("click", () => kind === "estados" ? selectState(item.id, true) : selectMunicipality(item.id, true));
+      button.addEventListener("click", () => {
+        if (kind === "estados") selectState(item.id, true);
+        else if (kind === "municipios") selectMunicipality(item.id, true);
+        else selectAreas(kind, new Set([item.id]));
+      });
       list.append(button);
     }
   }
