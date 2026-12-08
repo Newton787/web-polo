@@ -145,6 +145,7 @@ jobs:
 
   publicar-pagina:
     needs: preparar-focos
+    if: ${{ !cancelled() && needs.preparar-focos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -120,13 +120,17 @@
 
     const layers = new Set();
     const fitted = [];
+    const panes = {};
+    let pointsVisible = false;
+    let popupContent;
     const map = {
-      createPane: () => ({ style: {} }),
+      createPane(name) { const pane = document.createElement("div"); panes[name] = pane; return pane; },
       getPanes: () => ({ overlayPane: document.getElementById("overlay") }),
       on() {}, off() {}, getSize: () => ({ x: 1, y: 1 }),
       containerPointToLayerPoint: () => [0, 0],
-      getBounds: () => ({ pad() { return this; }, contains: () => false }),
+      getBounds: () => ({ pad() { return this; }, contains: () => pointsVisible }),
       getZoom: () => 3, fitBounds(bounds) { fitted.push(bounds); },
+      latLngToContainerPoint: () => ({ x: 0, y: 0, distanceTo: () => 0 }),
       hasLayer: (layer) => layers.has(layer),
       removeLayer(layer) { layers.delete(layer); if (layer.onRemove) layer.onRemove(this); },
     };
@@ -140,6 +144,11 @@
       } },
       DomUtil: { create: (tag) => document.createElement(tag), setPosition() {} },
       DomEvent: { stopPropagation() {} },
+      popup: () => ({
+        setLatLng() { return this; },
+        setContent(content) { popupContent = content; return this; },
+        openOn() { return this; },
+      }),
       latLngBounds: () => ({ extend() {} }),
       geoJSON(collection, options) {
         const children = collection.features.filter((feature) => !options.filter || options.filter(feature))
@@ -184,12 +193,33 @@
         }
         check();
       });
+      const actualNow = Date.now;
+      const dataEnd = Date.parse(fires.metadata.end_utc_inclusive);
+      Date.now = () => dataEnd + 13 * 60 * 60 * 1000;
+      document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
+      assert(!document.getElementById("fires-status").textContent.includes("Atualização atrasada"),
+        "Dados com exatamente 13 horas não devem ser marcados como atrasados.");
+      Date.now = () => dataEnd + 13 * 60 * 60 * 1000 + 1;
+      document.getElementById("fires-satellite").dispatchEvent(new Event("change"));
+      assert(document.getElementById("fires-status").textContent.includes("Atualização atrasada") &&
+        document.getElementById("fires-status").textContent.includes("não no horário atual"),
+      "Dados com mais de 13 horas devem avisar que o período termina na última atualização.");
+      Date.now = actualNow;
       clickText(path, "Amazônia Legal");
       assert([...menu.querySelectorAll("button")].map((item) => item.textContent).join("|") ===
         "Toda a Amazônia Legal|Estados|Municípios|Unidades de conservação|Terras indígenas", "Categorias incorretas.");
       clickText(menu, "Toda a Amazônia Legal");
-      [...document.querySelectorAll("#territory-list button")].find((item) => item.textContent.startsWith("Pará")).click();
+      assert(Number(panes.firePane.style.zIndex) > Number(panes.territoryPane.style.zIndex) &&
+        panes.firePane.querySelector("canvas") && panes.firePane.style.pointerEvents === "none",
+      "Focos devem ser desenhados acima dos limites sem bloquear cliques territoriais.");
       const stateLayer = [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) => child.feature.properties.abbrev_state === "MT"));
+      pointsVisible = true;
+      stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT")
+        .click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
+      assert(popupContent?.textContent.includes("Foco NOAA-20") && path.textContent === "Amazônia Legal",
+        "Clique sobre focos deve priorizar o foco desenhado por último, mesmo com zoom distante.");
+      pointsVisible = false;
+      [...document.querySelectorAll("#territory-list button")].find((item) => item.textContent.startsWith("Pará")).click();
       stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT").click({ originalEvent: { shiftKey: true } });
       assert(total() === "4" && path.textContent.includes("2 estados"), "Shift + clique no mapa deve adicionar outro estado.");
       assert(document.getElementById("territory-list").childElementCount === 2, "Lista deve omitir estados não selecionados.");

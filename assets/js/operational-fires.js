@@ -29,6 +29,9 @@ export function initOperationalFires(map, L) {
   ]));
   const boundaryPane = map.createPane("territoryPane");
   boundaryPane.style.zIndex = "450";
+  const firePane = map.createPane("firePane");
+  firePane.style.zIndex = "470";
+  firePane.style.pointerEvents = "none";
   let visible = true;
   let catalog;
   let data;
@@ -68,7 +71,7 @@ export function initOperationalFires(map, L) {
       this.map = currentMap;
       this.canvas = L.DomUtil.create("canvas", "hex-canvas");
       this.canvas.setAttribute("aria-hidden", "true");
-      currentMap.getPanes().overlayPane.appendChild(this.canvas);
+      firePane.appendChild(this.canvas);
       currentMap.on("moveend zoomend resize", this.schedule, this);
       this.schedule();
     },
@@ -107,7 +110,7 @@ export function initOperationalFires(map, L) {
   const fireLayer = new FireLayer().addTo(map);
 
   function showPoint(point) {
-    if (!visible || !data || map.getZoom() < 9) return false;
+    if (!visible || !data) return false;
     const bounds = map.getBounds().pad(0.02);
     let best;
     let distance = 8;
@@ -115,7 +118,7 @@ export function initOperationalFires(map, L) {
       if (!bounds.contains([entry.lat, entry.lon])) continue;
       const projected = map.latLngToContainerPoint([entry.lat, entry.lon]);
       const next = projected.distanceTo(point);
-      if (next < distance) { best = entry; distance = next; }
+      if (next <= distance) { best = entry; distance = next; }
     }
     if (!best) return false;
     const content = document.createElement("div");
@@ -441,9 +444,9 @@ export function initOperationalFires(map, L) {
       const end = new Date(meta.end_utc_inclusive);
       const bandIndex = FIRE_AGE_BANDS.findIndex((band) => band.key === currentWindow);
       const displayEnd = bandOnly && bandIndex > 0 ? new Date(end.getTime() - FIRE_AGE_BANDS[bandIndex - 1].maxHours * 3600000) : end;
-      const stale = Date.now() - end.getTime() > 18 * 60 * 60 * 1000;
+      const stale = Date.now() - end.getTime() > 13 * 60 * 60 * 1000;
       status.classList.remove("error");
-      status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatTime.format(start)}–${formatTime.format(displayEnd)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(displayEnd)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada." : ""}`;
+      status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatTime.format(start)}–${formatTime.format(displayEnd)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(displayEnd)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada: o período termina na última atualização, não no horário atual." : ""}`;
     }
     renderTerritory(counts, selectedEntries.length, sensorCounts);
     renderAnnual();
