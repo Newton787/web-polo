@@ -142,6 +142,71 @@ def annual_product(counts, end, urls):
     }
 
 
+def window_counts(features, end):
+    counts = Counter()
+    for feature in features:
+        properties = feature["properties"]
+        timestamp = datetime.fromisoformat(properties["acq_datetime_utc"].replace("Z", "+00:00"))
+        labels = []
+        for label, duration in WINDOWS.items():
+            if timestamp > end - duration:
+                labels.append(label)
+                break
+        if end - timedelta(hours=24) <= timestamp <= end:
+            labels.append("atual")
+        elif end - timedelta(hours=48) <= timestamp < end - timedelta(hours=24):
+            labels.append("anterior")
+        sensor = properties["satellite"]
+        for label in labels:
+            counts[(label, sensor, "total", ())] += 1
+            for kind in AREAS:
+                counts[(label, sensor, kind, tuple(properties["areas"][kind]))] += 1
+    bands = []
+    products = {}
+    for label in (*WINDOWS, "atual", "anterior"):
+        satellites = {
+            sensor: {"total": counts[(label, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+            for sensor in SENSORS
+        }
+        products[label] = satellites
+        if label in WINDOWS:
+            bands.append({"window": label, "satellites": satellites})
+    for (label, sensor, kind, ids), count in sorted(counts.items()):
+        if kind != "total":
+            products[label][sensor][kind].append([list(ids), count])
+    return {
+        "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
+        "bands": bands,
+        "trend_24h": {label: products[label] for label in ("atual", "anterior")},
+    }
+
+
+def daily_counts(features, end):
+    last = end.date() - timedelta(days=1)
+    first = last - timedelta(days=59)
+    counts = Counter()
+    for feature in features:
+        properties = feature["properties"]
+        day = datetime.fromisoformat(properties["acq_datetime_utc"].replace("Z", "+00:00")).date()
+        if first <= day <= last:
+            sensor = properties["satellite"]
+            counts[(day, sensor, "total", ())] += 1
+            for kind in AREAS:
+                counts[(day, sensor, kind, tuple(properties["areas"][kind]))] += 1
+    days = []
+    for offset in range(60):
+        day = first + timedelta(days=offset)
+        satellites = {
+            sensor: {"total": counts[(day, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+            for sensor in SENSORS
+        }
+        days.append({"date": day.isoformat(), "satellites": satellites})
+    for (day, sensor, kind, ids), count in sorted(counts.items()):
+        if kind != "total":
+            days[(day - first).days]["satellites"][sensor][kind].append([list(ids), count])
+    return {"end_utc_inclusive": end.isoformat().replace("+00:00", "Z"), "days": days}
+
+
 def load_records(contents, kind, start, end, expected_dates=None, expected_months=None, bbox=None):
     if expected_dates is not None and len(contents) != len(expected_dates):
         raise ValueError("Quantidade de arquivos e datas esperadas não coincide.")
@@ -304,6 +369,14 @@ def run(territory, output_dir, end):
         raise ValueError("Identificador duplicado entre fontes mensais e recentes.")
     output_dir.mkdir(parents=True, exist_ok=True)
     features = enrich(records, boundary, layers)
+    (output_dir / "focos_contagens.json").write_text(
+        json.dumps(window_counts(features, end), ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+        encoding="utf-8",
+    )
+    (output_dir / "focos_diarios.json").write_text(
+        json.dumps(daily_counts(features, end), ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+        encoding="utf-8",
+    )
     for label, duration in WINDOWS.items():
         start = end - duration
         selected = [

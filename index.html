@@ -9,19 +9,24 @@
   <link rel="icon" href="./assets/img/polo-simbolo.png" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css">
+  <link rel="stylesheet" href="./assets/css/style.css?v=29">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=3"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
+    integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
+  <script type="module" src="./assets/js/map.js?v=26"></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./" aria-label="POLO, início">
-      <img class="brand-logo" src="./assets/img/polo-texto-dark.png" alt="POLO" width="1954" height="664">
+    <a class="brand" href="./" aria-label="POLO Amazônia, início">
+      <img class="brand-logo" src="./assets/img/polo-amazonia-texto-dark.png" alt="POLO Amazônia" width="1954" height="927">
     </a>
-    <nav id="territory-breadcrumb" class="territory-breadcrumb" aria-label="Navegação territorial"></nav>
+    <div class="territory-context">
+      <nav id="territory-breadcrumb" class="territory-breadcrumb" aria-label="Navegação territorial"></nav>
+      <span id="mobile-map-description" class="mobile-map-description">Focos de calor · limites simplificados</span>
+    </div>
     <section id="territory-menu" class="territory-menu" aria-label="Selecionar território" hidden></section>
     <span class="version">VERSÃO INICIAL</span>
   </header>
@@ -29,81 +34,134 @@
   <main class="workspace">
     <section class="map-area" aria-label="Mapa de monitoramento">
       <div id="map" aria-label="Mapa interativo da Amazônia Legal"></div>
-      <div class="map-heading"><span class="map-kicker">OBSERVATÓRIO</span><strong id="map-place">Amazônia Legal</strong><span id="map-description">9 estados · focos de calor</span></div>
-      <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
-      <div id="navigation-error" class="tile-status navigation-error" role="alert" hidden></div>
-      <div id="map-hint" class="map-hint" role="status" hidden></div>
+      <div class="map-heading"><strong id="map-place">Amazônia Legal</strong><span id="map-description">Focos de calor · limites simplificados</span></div>
+      <div class="map-overlays">
+        <div class="map-alerts">
+          <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
+          <div id="navigation-error" class="tile-status navigation-error" role="alert" hidden></div>
+          <div id="map-hint" class="map-hint" role="status" hidden></div>
+        </div>
+        <section id="fire-map-legend" class="fire-map-legend" aria-labelledby="fire-legend-heading">
+          <h2 id="fire-legend-heading"><span>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</span><span class="legend-scroll-hint" aria-hidden="true">Deslize →</span></h2>
+          <ul class="fire-legend" tabindex="0" aria-label="Faixas de idade da detecção. Deslize ou use as setas para visualizar todas.">
+            <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
+            <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
+            <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
+            <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
+          </ul>
+        </section>
+      </div>
     </section>
 
     <aside class="sidebar" aria-label="Controles e informações">
       <div class="sidebar-body">
-        <div class="eyebrow"><span class="eyebrow-line"></span> INTELIGÊNCIA TERRITORIAL</div>
+        <div class="sidebar-intro">
+          <div class="eyebrow"><span class="eyebrow-line"></span> INTELIGÊNCIA TERRITORIAL</div>
+          <div class="sidebar-scroll-hint">Deslize para ver informações, filtros e gráficos ↓</div>
+        </div>
         <div class="periods view-modes" role="group" aria-label="Selecionar análise">
           <button type="button" id="mode-fires" class="active" aria-pressed="true">Focos de calor</button>
           <button type="button" id="mode-anomaly" aria-pressed="false">Anomalia Focos de calor</button>
         </div>
         <div id="fire-panel">
-          <div class="fires-controls">
-            <label for="fires-satellite">Satélite</label>
-            <select id="fires-satellite">
-              <option value="ambos">Ambos</option>
-              <option value="NOAA-20">NOAA-20</option>
-              <option value="NOAA-21">NOAA-21</option>
-            </select>
-          </div>
+          <section class="satellite-section" aria-label="Filtro de satélite">
+            <p id="territory-both-hint" class="subtle">Selecione NOAA-20, NOAA-21 ou ambos no cartão de total.</p>
+            <div class="territory-metrics" role="group" aria-label="Filtrar por satélite">
+              <button type="button" class="territory-metric" data-fire-satellite="NOAA-20" aria-pressed="false">
+                <span>NOAA-20</span><strong id="territory-noaa-20">—</strong><small id="territory-noaa-20-note">Focos de calor</small>
+              </button>
+              <button type="button" class="territory-metric" data-fire-satellite="NOAA-21" aria-pressed="false">
+                <span>NOAA-21</span><strong id="territory-noaa-21">—</strong><small id="territory-noaa-21-note">Focos de calor</small>
+              </button>
+              <button type="button" class="territory-metric territory-metric-total active" data-fire-satellite="ambos" aria-pressed="true" aria-describedby="territory-both-hint">
+                <span>FOCOS NA SELEÇÃO</span><strong id="territory-total">—</strong><small id="territory-total-source">NOAA-20 + NOAA-21</small>
+              </button>
+            </div>
+          </section>
           <section class="control-section" aria-labelledby="fires-period-heading">
             <div class="section-title"><h2 id="fires-period-heading">PERÍODO DE ANÁLISE</h2><span>JANELA MÓVEL</span></div>
             <div class="periods fire-periods" role="group" aria-label="Selecionar período dos focos">
-              <button type="button" data-fire-window="6h" aria-pressed="false">6h</button>
-              <button type="button" data-fire-window="12h" aria-pressed="false">12h</button>
-              <button type="button" data-fire-window="24h" aria-pressed="false">24h</button>
-              <button type="button" data-fire-window="3d" aria-pressed="false">3d</button>
-              <button type="button" data-fire-window="7d" aria-pressed="true" class="active">7d</button>
-              <button type="button" data-fire-window="15d" aria-pressed="false">15d</button>
-              <button type="button" data-fire-window="30d" aria-pressed="false">30d</button>
-              <button type="button" data-fire-window="90d" aria-pressed="false">90d</button>
+              <button type="button" data-fire-window="6h" aria-pressed="false"><span class="fire-period-count">—</span><span>6h</span></button>
+              <button type="button" data-fire-window="12h" aria-pressed="false"><span class="fire-period-count">—</span><span>12h</span></button>
+              <button type="button" data-fire-window="24h" aria-pressed="false"><span class="fire-period-count">—</span><span>24h</span></button>
+              <button type="button" data-fire-window="3d" aria-pressed="false"><span class="fire-period-count">—</span><span>3d</span></button>
+              <button type="button" data-fire-window="7d" aria-pressed="true" class="active"><span class="fire-period-count">—</span><span>7d</span></button>
+              <button type="button" data-fire-window="15d" aria-pressed="false"><span class="fire-period-count">—</span><span>15d</span></button>
+              <button type="button" data-fire-window="30d" aria-pressed="false"><span class="fire-period-count">—</span><span>30d</span></button>
+              <button type="button" data-fire-window="90d" aria-pressed="false"><span class="fire-period-count">—</span><span>90d</span></button>
             </div>
             <button type="button" id="fires-band-only" class="band-toggle" aria-pressed="false">Exibir somente esta faixa</button>
-            <p class="subtle">Clique para ver o período acumulado; Ctrl + clique isola a faixa de idade.</p>
-            <p class="subtle">A janela de 90 dias pode consumir mais dados e memória.</p>
+            <p id="fire-counts-status" class="status-message" role="status" aria-live="polite"></p>
             <p id="fires-status" class="status-message" role="status" aria-live="polite">Carregando focos…</p>
-            <p class="subtle">Fontes: arquivos mensais e diários do INPE; registros de 10 minutos são conciliados com os diários por sensor, horário e coordenadas exatos. Dados provisórios: registros podem chegar com atraso ou ser revisados. A ausência de focos não comprova ausência de fogo.</p>
-          </section>
-          <section class="control-section" aria-labelledby="fire-legend-heading">
-            <div class="section-title"><h2 id="fire-legend-heading">IDADE DA DETECÇÃO</h2><span>FAIXAS EXCLUSIVAS</span></div>
-            <ul class="fire-legend">
-              <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
-              <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
-              <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
-              <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
-            </ul>
-            <p class="subtle">Períodos e idade são calculados até o horário final da última atualização, não até o momento atual.</p>
+            <details class="fire-info">
+              <summary aria-label="Informações sobre o período de análise">info</summary>
+              <p>Os botões mostram contagens acumuladas. Para isolar a faixa de idade selecionada, use “Exibir somente esta faixa” ou Ctrl + clique no período; os números dos botões permanecem acumulados.</p>
+              <p>Períodos e idades terminam na última atualização, não no horário atual. A janela de 90 dias pode consumir mais dados e memória.</p>
+              <p>Fonte: INPE BDQueimadas, com arquivos mensais, diários e registros de 10 minutos conciliados por sensor, horário e coordenadas exatos. Registros podem chegar com atraso ou ser revisados; ausência de focos não comprova ausência de fogo.</p>
+            </details>
           </section>
           <section class="control-section" aria-labelledby="territory-heading">
             <div class="section-title"><h2 id="territory-heading">ESTATÍSTICAS TERRITORIAIS</h2><span>UM TIPO POR VEZ</span></div>
             <p id="territory-status" class="status-message" role="status" aria-live="polite">Carregando limites…</p>
             <p id="boundary-status" class="status-message" role="status" aria-live="polite" hidden></p>
-            <div class="metrics territory-metrics">
-              <div><span>FOCOS NA SELEÇÃO</span><strong id="territory-total">—</strong></div>
-              <div><span>NOAA-20 / NOAA-21</span><strong id="territory-sensors">—</strong></div>
+            <div class="territory-list-header">
+              <h3 id="territory-list-title" class="territory-list-title" tabindex="-1">ESTADOS</h3>
+              <span id="territory-list-summary" class="territory-list-summary"></span>
             </div>
-            <h3 id="territory-list-title" class="territory-list-title">ESTADOS</h3>
             <div id="territory-list" class="territory-list"></div>
-            <p class="subtle">Barras proporcionais ao maior valor da lista.</p>
-            <p class="subtle">Shift + clique no mapa adiciona estados ou municípios à seleção. O menu territorial também permite seleção múltipla.</p>
-            <p class="subtle">As contagens usam limites completos; as linhas no mapa são simplificadas para visualização.</p>
-            <p class="subtle">O total da seleção conta cada foco uma vez, mesmo em áreas sobrepostas. As contagens na lista são individuais e podem se sobrepor.</p>
+            <details class="fire-info">
+              <summary aria-label="Informações sobre estatísticas territoriais">info</summary>
+              <p>As barras são proporcionais ao maior valor da lista; os percentuais usam o total de focos da seleção. Valores positivos muito pequenos aparecem como &lt;0,1%.</p>
+              <p>O total conta cada foco uma vez, mesmo em áreas sobrepostas; as contagens individuais podem se sobrepor e seus percentuais somar mais de 100%. Os cálculos usam limites completos, enquanto o mapa mostra limites simplificados.</p>
+              <p>Shift + clique em um limite adiciona áreas do mesmo tipo; o menu territorial também permite seleção múltipla. A seta à esquerda da linha retorna ao nível anterior.</p>
+            </details>
           </section>
-          <section class="control-section" aria-labelledby="monthly-heading">
-            <div class="section-title"><h2 id="monthly-heading">DISTRIBUIÇÃO MENSAL</h2><span>ANO CORRENTE · UTC</span></div>
+          <section class="control-section" aria-labelledby="trend-heading">
+            <div class="section-title"><h2 id="trend-heading">EVOLUÇÃO DOS FOCOS</h2><span>30 DIAS · UTC</span></div>
+            <div class="trend-periods" role="tablist" aria-label="Período da tendência">
+              <button type="button" id="trend-tab-1" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="1"><span>24h</span><span class="trend-change">—</span></button>
+              <button type="button" id="trend-tab-3" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="3"><span>3 dias</span><span class="trend-change">—</span></button>
+              <button type="button" id="trend-tab-7" role="tab" aria-controls="trend-panel" aria-selected="true" data-trend-days="7" class="active"><span>7 dias</span><span class="trend-change">—</span></button>
+              <button type="button" id="trend-tab-15" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="15"><span>15 dias</span><span class="trend-change">—</span></button>
+              <button type="button" id="trend-tab-30" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="30"><span>30 dias</span><span class="trend-change">—</span></button>
+            </div>
+            <div id="trend-panel" role="tabpanel" aria-labelledby="trend-tab-7">
+              <p id="trend-status" class="status-message" role="status" aria-live="polite">Carregando evolução diária…</p>
+              <div class="trend-legend"><span><i class="trend-daily"></i>Focos diários</span><span><i class="trend-mean"></i><span id="trend-legend-mean">Média móvel</span></span></div>
+              <div class="trend-visual">
+                <canvas id="trend-chart" class="trend-chart" role="img" aria-label="Evolução diária dos focos e média móvel"></canvas>
+              </div>
+              <p id="trend-chart-error" class="status-message error" role="status" hidden></p>
+              <p id="trend-24h-note" class="subtle" hidden>A barra destacada mostra o último dia UTC completo, não as últimas 24 horas móveis.</p>
+              <details class="trend-details"><summary>Ver valores diários</summary><div id="trend-values"></div></details>
+            </div>
+            <details class="fire-info">
+              <summary aria-label="Informações sobre evolução dos focos">info</summary>
+              <p>As variações comparam períodos consecutivos; entre −15% e +15% indicam estabilidade. As janelas em dias usam dias UTC completos; a comparação de 24h é móvel até a atualização e usa a média de 3 dias como referência no gráfico.</p>
+              <p>A janela móvel de 24h inclui seu início exato; a janela do mapa o exclui. O gráfico respeita o território e o satélite, independentemente do período selecionado no mapa. Arquivos presentes não comprovam cobertura completa.</p>
+            </details>
+          </section>
+          <section class="control-section monthly-section" aria-labelledby="monthly-heading">
+            <div class="section-title monthly-header">
+              <div class="monthly-heading-group">
+                <h2 id="monthly-heading">DISTRIBUIÇÃO MENSAL</h2>
+              </div>
+            </div>
             <p id="monthly-status" class="status-message" role="status">Carregando distribuição mensal…</p>
-            <div id="monthly-list" class="territory-list"></div>
             <div class="monthly-legend">
               <span><i class="monthly-legend-current"></i>Focos no ano corrente</span>
-              <span><i class="monthly-legend-average"></i>Média mensal de referência</span>
+              <span><i class="monthly-legend-average"></i><span id="monthly-legend-average-label">Média mensal de referência</span></span>
             </div>
-            <p id="monthly-baseline-status" class="subtle" role="status">Carregando média histórica…</p>
-            <p class="subtle">Ano corrente até a última atualização, independentemente do período do mapa. Respeita a seleção territorial e o satélite. Dados provisórios.</p>
+            <div class="monthly-columns" aria-hidden="true"><span>vs. Mês ant.</span><span>vs. Média</span></div>
+            <div id="monthly-list" class="monthly-list"></div>
+            <p id="monthly-baseline-status" class="status-message" role="status">Carregando média histórica…</p>
+            <details class="fire-info">
+              <summary aria-label="Informações sobre distribuição mensal">info</summary>
+              <p id="monthly-baseline-note"></p>
+              <p>Referência: NPP-375 até 2019 e NOAA-20 desde 2020, das 10h às 22h em Manaus. Apenas anos com registros diários no mês são incluídos, o que não garante cobertura completa; os anos usados podem ser consultados ao passar o mouse sobre o mês ou por leitor de tela.</p>
+              <p>A referência difere da contagem do ano corrente, que cobre todas as horas do dia UTC e usa o satélite selecionado. O mês parcial é comparado a meses completos. Ambas as séries respeitam o território, independentemente do período do mapa.</p>
+              <p>“Novo” indica focos após uma base zero; zero contra zero é 0%. As cores indicam queda, estabilidade entre −15% e +15% ou aumento.</p>
+            </details>
           </section>
         </div>
         <div id="anomaly-panel" hidden>

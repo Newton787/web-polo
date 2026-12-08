@@ -1,6 +1,6 @@
 import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { initOperationalFires } from "./operational-fires.js?v=3";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=25";
 
 const $ = (id) => document.getElementById(id);
 const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];
@@ -49,8 +49,27 @@ function init() {
     tiles.on("tileerror", () => { $("tile-status").hidden = false; });
     tiles.addTo(map);
   }
-  map.fitBounds([[-18.5, -74.5], [6.5, -43.0]], { padding: [20, 20] });
+  map.fitBounds(AMAZONIA_BOUNDS, { padding: [20, 20] });
   const fires = initOperationalFires(map, L);
+  const mapArea = document.querySelector(".map-area");
+  const mobileLayout = window.matchMedia("(max-width: 800px)");
+  let scrollFrame;
+  const updateMapHeight = () => {
+    scrollFrame = null;
+    mapArea.style.setProperty("--map-scroll", `${Math.max(0, window.scrollY)}px`);
+  };
+  window.addEventListener("scroll", () => {
+    if (scrollFrame == null) scrollFrame = requestAnimationFrame(updateMapHeight);
+  }, { passive: true });
+  updateMapHeight();
+  new ResizeObserver(() => {
+    const selectionBounds = fires.getSelectionBounds();
+    const wasVisible = mobileLayout.matches && selectionBounds && map.getBounds().contains(selectionBounds);
+    map.invalidateSize({ animate: false });
+    if (wasVisible && !map.getBounds().contains(selectionBounds)) {
+      map.fitBounds(selectionBounds, { padding: [20, 20], animate: false });
+    }
+  }).observe(map.getContainer());
   const anomalyPane = map.createPane("anomalyPane");
   anomalyPane.style.zIndex = "460";
   anomalyPane.style.pointerEvents = "none";
@@ -243,6 +262,7 @@ function init() {
       const anomaly = mode === "anomaly";
       $("fire-panel").hidden = anomaly;
       $("anomaly-panel").hidden = !anomaly;
+      $("fire-map-legend").hidden = anomaly;
       for (const name of ["fires", "anomaly"]) {
         const active = name === mode;
         $(`mode-${name}`).classList.toggle("active", active);

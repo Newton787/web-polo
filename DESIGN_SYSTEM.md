@@ -31,21 +31,52 @@ O texto secundário usa `#9CA9B9`, e o token de texto discreto foi clareado para
 
 Os originais disponíveis são PNGs transparentes, não WebPs:
 `assets/img/polo-texto.png` e `assets/img/polo-simbolo.png`, copiados do plugin.
-`assets/img/polo-texto-dark.png` preserva o canal alfa e a geometria da marca
-textual, com cor `#E53935` para o cabeçalho escuro. O símbolo original é o
-favicon. Não distorcer nem recortar as marcas; preservar os originais.
+O cabeçalho usa `assets/img/polo-amazonia-texto-dark.png`. O símbolo original é
+o favicon. Não distorcer nem recortar as marcas; preservar os originais.
 
 ## Componentes existentes
 
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- Identificação no mapa: nome do território e descrição da análise; municípios
+  individuais incluem a sigla do estado, sem alterar a navegação territorial.
+  No celular, a descrição aparece abaixo da navegação territorial, sem cartão no mapa.
 - Análises: o botão de seleção identifica a análise; não repetir seu título no
   painel. Descrições metodológicas podem ser mantidas.
 - Seletor de período: fundo elevado, seleção vermelha, `aria-pressed` e foco
   visível; o estado selecionado não depende apenas da cor.
 - Métricas: cartões em superfície, valores em tipografia de destaque e
   identificador em fonte monoespaçada.
-- Listas territoriais: barras no fundo das linhas proporcionais ao maior valor
-  da lista, com valores numéricos visíveis e barra vazia quando todos são zero.
+- Estatísticas territoriais: cartões centralizados e clicáveis selecionam NOAA-20,
+  NOAA-21 ou ambos no cartão de total em largura dupla, com seleção vermelha e
+  `aria-pressed`. O total respeita o filtro; o sensor não selecionado é indicado
+  como indisponível, não como zero.
+- Painel de focos: satélites, período, ranking territorial, evolução e distribuição
+  mensal nessa ordem. O cabeçalho com a marca e navegação territorial permanece fixo.
+- A legenda de idade aparece somente no modo de focos: na base do mapa no computador
+  e imediatamente abaixo dele no celular. No celular, ocupa uma linha com rolagem
+  horizontal por toque ou teclado. Ao rolar, o mapa e a legenda encolhem até 45%
+  da tela e permanecem fixos abaixo do cabeçalho; o painel continua rolando.
+- Explicações complementares da aba de focos ficam em seções nativas `+info`,
+  que exibem `-info` quando abertas, na cor da marca; avisos de erro, estados de carregamento e distinções essenciais
+  dos dados permanecem visíveis.
+- Listas territoriais: ranking com posição, valor, percentual do total único da
+  seleção e barra proporcional ao maior valor da lista; áreas sobrepostas podem
+  somar mais de 100%. As linhas oferecem retorno ao nível territorial anterior:
+  do município ao estado e do estado ou de outros recortes à Amazônia Legal.
+  Setas aparecem ao passar o mouse, ao focar ou em telas de toque. Sem focos,
+  percentuais ficam indisponíveis e barras vazias.
+- Evolução dos focos: cinco abas compactas mostram janela e variação com
+  símbolo, texto e cor semântica; a selecionada usa vermelho e `aria-selected`.
+  Barras corais em degradê e linha âmbar identificam as séries por forma e
+  legenda; a linha tracejada de 3 dias identifica a referência de 24h. Há
+  tooltip, navegação por teclado e tabela acessível.
+- Distribuição mensal: barras pareadas na mesma escala, valores e variações
+  frente ao mês anterior e à média; cores interpoladas vão do verde ao vermelho,
+  com neutralidade de −15% a +15%. Comparações ao mês anterior são contornadas;
+  as da média têm fundo preenchido e o mês parcial usa bordas tracejadas.
+  O mês parcial usa listras e os meses futuros são indisponíveis. O asterisco
+  identifica médias com menos de dez anos; detalhes metodológicos têm acesso
+  por mouse, toque e teclado.
 - Mapa: controles Leaflet, avisos e atribuição compatíveis com o tema, sem
   filtros nas imagens ou nos dados. A legenda preserva a paleta cartográfica.
 - Telas estreitas: mapa e painel empilhados; transições desativadas quando a

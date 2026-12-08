@@ -1,12 +1,22 @@
 import { fireAgeBand, FIRE_AGE_BANDS } from "./fire-age.js";
+import { initEvolucaoFocos } from "./fire-trend.js?v=11";
+
+export const AMAZONIA_BOUNDS = [[-18.5, -74.5], [6.5, -43.0]];
 
 const $ = (id) => document.getElementById(id);
 const formatNumber = new Intl.NumberFormat("pt-BR");
-const formatAverage = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+const formatPercent = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const formatTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" });
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Manaus";
 const formatLocalTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: localZone });
 const areaKinds = ["estados", "municipios", "ucs", "tis"];
+const monthlyColorStops = [
+  [-100, [52, 211, 153]], [-50.01, [65, 204, 168]],
+  [-50, [110, 231, 183]], [-15.01, [120, 218, 180]], [-15, [156, 163, 175]],
+  [15, [156, 163, 175]], [15.01, [251, 191, 36]], [50, [255, 204, 88]],
+  [50.01, [252, 165, 165]], [150, [250, 136, 140]],
+  [150.01, [255, 106, 106]], [300, [255, 112, 112]],
+];
 
 async function fetchJSON(path, signal) {
   const response = await fetch(path, { cache: "no-store", signal });
@@ -14,8 +24,48 @@ async function fetchJSON(path, signal) {
   return response.json();
 }
 
+export function formatTerritoryPercent(value, total) {
+  if (![value, total].every((count) => Number.isSafeInteger(count) && count >= 0)) {
+    throw new RangeError("As contagens territoriais devem ser inteiros não negativos.");
+  }
+  if (!total) return "—";
+  const percent = value / total * 100;
+  return percent > 0 && percent < 0.05 ? "<0,1%" : `${formatPercent.format(percent)}%`;
+}
+
+export function calcularVariacaoMensal(atual, anterior) {
+  if (atual == null || anterior == null) return { texto: "—", tipo: "indisponivel" };
+  if (![atual, anterior].every((value) => Number.isFinite(value) && value >= 0)) {
+    throw new RangeError("As contagens mensais devem ser números não negativos.");
+  }
+  if (anterior === 0) return atual === 0
+    ? { texto: "0%", tipo: "estavel", percentual: 0 }
+    : { texto: "Novo", tipo: "alta" };
+  const diferenca = (atual - anterior) * 100;
+  const percentual = diferenca / anterior;
+  const tipo = diferenca > 15 * anterior ? "alta" : diferenca < -15 * anterior ? "queda" : "estavel";
+  const valor = Math.round(Math.abs(percentual));
+  const sinal = valor === 0 ? "" : percentual > 0 ? "+" : "-";
+  return { texto: `${sinal}${formatNumber.format(valor)}%`, tipo, percentual };
+}
+
+export function corVariacaoMensal(percentual) {
+  if (!Number.isFinite(percentual)) throw new RangeError("A variação mensal deve ser um número finito.");
+  const value = Math.max(monthlyColorStops[0][0], Math.min(percentual, monthlyColorStops[monthlyColorStops.length - 1][0]));
+  const upper = monthlyColorStops.findIndex(([limit]) => value <= limit);
+  if (upper === 0) return monthlyColorStops[0][1].join(" ");
+  const [start, startColor] = monthlyColorStops[upper - 1];
+  const [end, endColor] = monthlyColorStops[upper];
+  const fraction = (value - start) / (end - start);
+  return startColor.map((channel, index) => Math.round(channel + (endColor[index] - channel) * fraction)).join(" ");
+}
+
+function monthlyReferenceNote(year) {
+  return `* Média com menos de 10 anos. Dados de ${year} provisórios (24h UTC).`;
+}
+
 export function initOperationalFires(map, L) {
-  const satellite = $("fires-satellite");
+  const satelliteButtons = [...document.querySelectorAll("[data-fire-satellite]")];
   const status = $("fires-status");
   const territoryStatus = $("territory-status");
   const boundaryStatus = $("boundary-status");
@@ -23,6 +73,16 @@ export function initOperationalFires(map, L) {
   const breadcrumb = $("territory-breadcrumb");
   const territoryMenu = $("territory-menu");
   const periodButtons = [...document.querySelectorAll("[data-fire-window]")];
+  const countsStatus = $("fire-counts-status");
+  const trendStatus = $("trend-status");
+  const trendChart = $("trend-chart");
+  const trendValues = $("trend-values");
+  const trendButtons = [...document.querySelectorAll("[data-trend-days]")];
+  const trend = initEvolucaoFocos({
+    canvas: trendChart, buttons: trendButtons, status: trendStatus,
+    chartError: $("trend-chart-error"), legendMean: $("trend-legend-mean"),
+    note: $("trend-24h-note"), valuesContainer: trendValues,
+  });
   const bandButton = $("fires-band-only");
   const colors = Object.fromEntries(FIRE_AGE_BANDS.map(({ key }) => [
     key, getComputedStyle(document.documentElement).getPropertyValue(`--fire-${key}`).trim(),
@@ -37,7 +97,11 @@ export function initOperationalFires(map, L) {
   let data;
   let annualData;
   let historicalData;
+  let periodData;
+  let dailyData;
+  let dailyError;
   let currentWindow = "7d";
+  let satellite = "ambos";
   let bandOnly = false;
   let request;
   let states;
@@ -49,7 +113,7 @@ export function initOperationalFires(map, L) {
   let boundaryPreview = null;
   let boundaryVersion = 0;
   let displayedBoundary = null;
-  let selection = { kind: "amazonia", ids: new Set(), name: "Amazônia Legal" };
+  let selection = { kind: "amazonia", ids: new Set(), name: "Amazônia Legal", mapName: "Amazônia Legal" };
   let stateSelection = null;
   let municipalityScope = null;
   const navigationStates = { fires: null, anomaly: null };
@@ -273,23 +337,37 @@ export function initOperationalFires(map, L) {
   function renderBreadcrumb() {
     closeMenu();
     breadcrumb.replaceChildren();
-    function addLevel(name, level) {
+    function addLevel(name, level, mobileSuffix = "") {
       if (breadcrumb.childElementCount) breadcrumb.append("›");
       const button = menuButton(name, (event) => openMenu(event.currentTarget, level));
+      if (mobileSuffix) button.dataset.mobileSuffix = mobileSuffix;
       button.setAttribute("aria-expanded", "false");
       button.setAttribute("aria-controls", "territory-menu");
       breadcrumb.append(button);
     }
     addLevel("Amazônia Legal", "root");
     if (stateSelection) addLevel(stateSelection.name, "state");
-    if (selection.kind !== "amazonia" && (selection.kind !== "estados" || !stateSelection)) addLevel(selection.name, "selected");
+    if (selection.kind !== "amazonia" && (selection.kind !== "estados" || !stateSelection)) {
+      const suffix = selection.kind === "municipios" && selection.ids.size === 1
+        ? selection.mapName.slice(selection.name.length) : "";
+      addLevel(selection.name, "selected", suffix);
+    }
+    if (window.matchMedia("(max-width: 800px)").matches) breadcrumb.scrollLeft = breadcrumb.scrollWidth;
   }
 
   function renderTerritory(counts, selectedCount, sensorCounts) {
     $("territory-total").textContent = data ? formatNumber.format(selectedCount) : "—";
-    $("territory-sensors").textContent = data ? `${formatNumber.format(sensorCounts["NOAA-20"])} / ${formatNumber.format(sensorCounts["NOAA-21"])}` : "—";
-    $("map-place").textContent = selection.name;
-    $("map-description").textContent = visible ? "Focos de calor · limites simplificados" : "Anomalia · grade de 5 km";
+    for (const sensor of ["NOAA-20", "NOAA-21"]) {
+      const selected = satellite === "ambos" || satellite === sensor;
+      const id = `territory-${sensor.toLowerCase()}`;
+      $(id).textContent = data && selected ? formatNumber.format(sensorCounts[sensor]) : "—";
+      $(`${id}-note`).textContent = selected ? "Focos de calor" : "Não selecionado";
+    }
+    $("territory-total-source").textContent = satellite === "ambos" ? "NOAA-20 + NOAA-21" : `Filtro: ${satellite}`;
+    $("map-place").textContent = selection.mapName;
+    const description = visible ? "Focos de calor · limites simplificados" : "Anomalia · grade de 5 km";
+    $("map-description").textContent = description;
+    $("mobile-map-description").textContent = description;
     const list = $("territory-list");
     list.replaceChildren();
     if (!catalog) return;
@@ -300,71 +378,190 @@ export function initOperationalFires(map, L) {
       (!stateSelection || item.uf === stateSelection.id) &&
       (selection.kind !== kind || selection.ids.has(item.id)));
     items.sort((a, b) => (counts[kind].get(b.id) || 0) - (counts[kind].get(a.id) || 0) || a.nome.localeCompare(b.nome, "pt-BR"));
+    $("territory-list-summary").textContent = `${formatNumber.format(items.length)} ${items.length === 1 ? "território" : "territórios"} · ${data ? formatNumber.format(selectedCount) : "—"} ${selectedCount === 1 && data ? "foco" : "focos"}`;
+    list.style.setProperty("--rank-width", `${Math.max(2, String(items.length).length)}ch`);
     const maxCount = items.length ? counts[kind].get(items[0].id) || 0 : 0;
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
       const button = document.createElement("button");
       button.type = "button";
+      button.className = "territory-rank-item";
+      button.dataset.rankId = item.id;
+      const position = document.createElement("span");
+      position.className = `territory-rank-position${data && index < 3 ? " top" : ""}`;
+      position.textContent = data ? String(index + 1).padStart(2, "0") : "—";
+      position.setAttribute("aria-hidden", "true");
       const name = document.createElement("span");
+      name.className = "territory-rank-name";
       const suffix = kind === "municipios" && !stateSelection ? item.uf : kind === "ucs" ? item.esfera : null;
       name.textContent = `${item.nome}${suffix ? ` — ${suffix}` : ""}`;
-      const count = document.createElement("span");
       const value = counts[kind].get(item.id) || 0;
+      const values = document.createElement("span");
+      values.className = "territory-rank-values";
+      const percent = document.createElement("span");
+      percent.className = "territory-rank-percent";
+      percent.textContent = data ? formatTerritoryPercent(value, selectedCount) : "—";
+      const separator = document.createElement("span");
+      separator.className = "territory-rank-separator";
+      separator.textContent = "·";
+      const count = document.createElement("strong");
+      count.className = "territory-rank-count";
       count.textContent = data ? formatNumber.format(value) : "—";
+      const arrow = document.createElement("span");
+      arrow.className = "territory-rank-arrow";
+      arrow.textContent = "›";
+      arrow.setAttribute("aria-hidden", "true");
+      values.append(percent, separator, count, arrow);
+      const track = document.createElement("span");
+      track.className = "territory-rank-track";
+      track.setAttribute("aria-hidden", "true");
+      const bar = document.createElement("span");
+      bar.className = "territory-rank-bar";
+      track.append(bar);
       button.style.setProperty("--bar-width", `${maxCount ? 100 * value / maxCount : 0}%`);
-      button.append(name, count);
+      button.setAttribute("aria-label", `${name.textContent}: ${data
+        ? `posição ${index + 1}, ${count.textContent} ${value === 1 ? "foco" : "focos"}, ${selectedCount ? `${percent.textContent} dos focos na seleção` : "percentual indisponível"}`
+        : "dados indisponíveis"}.`);
+      button.append(position, name, values, track);
       button.addEventListener("click", (event) => selectAreaFromInteraction(kind, item.id, event.shiftKey));
-      list.append(button);
+      if (selection.kind !== "amazonia") {
+        const returnToState = selection.kind === "municipios";
+        const stateId = returnToState ? item.uf : stateSelection?.id || (kind === "estados" ? item.id : null);
+        const row = document.createElement("div");
+        row.className = "territory-rank-with-back";
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className = "territory-rank-back";
+        back.textContent = "‹";
+        back.setAttribute("aria-label", returnToState
+          ? `Voltar de ${item.nome} para o estado ${stateId}`
+          : "Voltar para Amazônia Legal");
+        back.title = returnToState ? `Voltar para ${stateId}` : "Voltar para Amazônia Legal";
+        back.addEventListener("click", () => {
+          if (returnToState) selectState(stateId, true);
+          else selectAmazonia(true);
+          const targetId = returnToState ? item.id : stateId;
+          const target = [...list.querySelectorAll(".territory-rank-item")]
+            .find((entry) => entry.dataset.rankId === targetId);
+          (target || $("territory-list-title")).focus();
+        });
+        row.append(button, back);
+        list.append(row);
+      } else {
+        list.append(button);
+      }
     }
+  }
+
+  function countSelection(stats) {
+    return selection.kind === "amazonia" ? stats.total :
+      stats[selection.kind].reduce((sum, [ids, count]) =>
+        sum + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
   }
 
   function renderAnnual() {
     const list = $("monthly-list");
     list.replaceChildren();
     if (!annualData) return;
-    const sensors = satellite.value === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite.value];
-    const countSelection = (stats) => selection.kind === "amazonia" ? stats.total :
-      stats[selection.kind].reduce((sum, [ids, count]) =>
-        sum + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
-    const values = annualData.months.map(({ satellites }) =>
-      sensors.reduce((sum, sensor) => sum + countSelection(satellites[sensor]), 0));
-    const averages = annualData.months.map(({ month }) => {
+    const sensors = satellite === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite];
+    const values = Array.from({ length: 12 }, (_, index) => {
+      const month = annualData.months[index];
+      return month ? sensors.reduce((sum, sensor) => sum + countSelection(month.satellites[sensor]), 0) : null;
+    });
+    const averages = values.map((_, index) => {
       if (!historicalData) return null;
-      const years = historicalData.years.filter((year) => year.months[month - 1].reference.available);
+      const years = historicalData.years.filter((year) => year.months[index].reference.available);
       if (!years.length) return { value: null, years: [] };
+      const sum = years.reduce((total, year) => total + countSelection(year.months[index].reference), 0);
       return {
-        value: years.reduce((sum, year) => sum + countSelection(year.months[month - 1].reference), 0) / years.length,
+        value: sum / years.length, sum,
         years: years.map((year) => year.year),
       };
     });
-    const max = Math.max(0, ...values, ...averages.map((average) => average?.value ?? 0));
+    const max = Math.max(0, ...values.map((value) => value ?? 0), ...averages.map((average) => average?.value ?? 0));
+    const digits = Math.max(1, ...values.map((value) => value == null ? 1 : formatNumber.format(value).length),
+      ...averages.map((average) => average?.value == null ? 1 :
+        formatNumber.format(Math.round(average.value)).length + (average.years.length < 10 ? 1 : 0)));
+    const partialDigits = formatNumber.format(values[annualData.months.length - 1]).length;
+    list.style.setProperty("--monthly-label-space", `max(calc(${digits}ch + 5px), calc(${partialDigits}ch + 43px))`);
     const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" });
-    annualData.months.forEach(({ month }, index) => {
+    values.forEach((value, index) => {
+      const month = index + 1;
       const row = document.createElement("div");
       row.className = "monthly-row";
-      row.style.setProperty("--bar-width", `${max ? 100 * values[index] / max : 0}%`);
+      row.setAttribute("role", "img");
+      row.style.setProperty("--bar-width", `${max && value != null ? 100 * value / max : 0}%`);
+      const partial = value != null && month === new Date(annualData.end_utc_inclusive).getUTCMonth() + 1;
+      row.dataset.partial = String(partial);
       const average = averages[index];
       row.dataset.average = average?.value == null ? "none" : "available";
       row.style.setProperty("--average-width", `${max && average?.value != null ? 100 * average.value / max : 0}%`);
       const name = document.createElement("span");
+      name.className = "monthly-name";
       name.textContent = monthName.format(new Date(Date.UTC(annualData.year, month - 1, 1)));
-      const numbers = document.createElement("span");
-      numbers.className = "monthly-values";
+      const bars = document.createElement("div");
+      bars.className = "monthly-bars";
+      const currentTrack = document.createElement("div");
+      currentTrack.className = "monthly-track";
+      const currentScale = document.createElement("div");
+      currentScale.className = "monthly-scale";
+      const currentBar = document.createElement("span");
+      currentBar.className = "monthly-bar monthly-bar-current";
       const count = document.createElement("strong");
-      count.textContent = formatNumber.format(values[index]);
+      count.className = "monthly-value monthly-value-current";
+      count.textContent = value == null ? "—" : formatNumber.format(value);
+      if (partial) {
+        const tag = document.createElement("span");
+        tag.className = "monthly-partial";
+        tag.textContent = "Parcial";
+        count.append(tag);
+      }
+      currentScale.append(currentBar, count);
+      currentTrack.append(currentScale);
+      const averageTrack = document.createElement("div");
+      averageTrack.className = "monthly-track monthly-track-average";
+      const averageScale = document.createElement("div");
+      averageScale.className = "monthly-scale";
+      const averageBar = document.createElement("span");
+      averageBar.className = "monthly-bar monthly-bar-average";
       const mean = document.createElement("small");
-      mean.textContent = `Média: ${average?.value == null ? "—" : formatAverage.format(average.value)}`;
+      mean.className = "monthly-value monthly-value-average";
+      mean.textContent = average?.value == null ? "—" :
+        `${formatNumber.format(Math.round(average.value))}${average.years.length < 10 ? "*" : ""}`;
       if (average?.years.length) {
-        mean.textContent += ` (${average.years.length} ${average.years.length === 1 ? "ano" : "anos"})`;
-        row.title = `Anos da média: ${average.years.join(", ")}.`;
+        row.title = `Média de ${average.years.length} ${average.years.length === 1 ? "ano" : "anos"}: ${average.years.join(", ")}.`;
       } else if (historicalData) {
         row.title = "Nenhum ano com registros diários do satélite de referência neste mês.";
       }
-      row.setAttribute("aria-label", `${name.textContent}: ${formatNumber.format(values[index])} focos no ano corrente. ${mean.textContent}. ${row.title}`);
-      numbers.append(count, mean);
-      row.append(name, numbers);
+      const previous = calcularVariacaoMensal(value, index ? values[index - 1] : null);
+      const reference = calcularVariacaoMensal(
+        value == null || !average?.years.length ? null : value * average.years.length,
+        average?.sum,
+      );
+      const badges = document.createElement("div");
+      badges.className = "monthly-badges";
+      for (const [result, cssClass] of [[previous, "monthly-badge-previous"], [reference, "monthly-badge-reference"]]) {
+        const badge = document.createElement("span");
+        badge.className = `monthly-badge ${cssClass}`;
+        badge.dataset.trend = result.tipo;
+        badge.textContent = result.texto;
+        badge.style.setProperty("--badge-length", String(result.texto.length));
+        if (result.tipo !== "indisponivel") {
+          badge.style.setProperty("--badge-color", corVariacaoMensal(result.percentual ?? 300));
+        }
+        badges.append(badge);
+      }
+      row.setAttribute("aria-label", `${name.textContent}: ${value == null ? "focos indisponíveis" : `${formatNumber.format(value)} focos${partial ? ", mês parcial" : ""}`}. Média: ${mean.textContent}. ${row.title} Variação frente ao mês anterior: ${previous.texto}; frente à média: ${reference.texto}.`);
+      averageScale.append(averageBar, mean);
+      averageTrack.append(averageScale);
+      bars.append(currentTrack, averageTrack);
+      row.append(name, bars, badges);
       list.append(row);
     });
     $("monthly-status").textContent = `${annualData.year} · até ${formatTime.format(new Date(annualData.end_utc_inclusive))} UTC`;
+    $("monthly-legend-average-label").textContent = `Média mensal de referência (${annualData.year - 10}–${annualData.year - 1})`;
+    if (historicalData) {
+      $("monthly-baseline-note").textContent = monthlyReferenceNote(annualData.year);
+    }
   }
 
   function validStats(stats) {
@@ -373,6 +570,103 @@ export function initOperationalFires(map, L) {
         !Array.isArray(group[0]) || group[0].some((id) => typeof id !== "string") ||
         !Number.isSafeInteger(group[1]) || group[1] <= 0) &&
       stats[kind].reduce((sum, group) => sum + group[1], 0) === stats.total);
+  }
+
+  function renderPeriodCounts() {
+    const mismatch = periodData && data &&
+      Date.parse(periodData.end_utc_inclusive) !== Date.parse(data.metadata.end_utc_inclusive);
+    if (mismatch) {
+      countsStatus.classList.add("error");
+      countsStatus.textContent = "Contagens indisponíveis: os dados foram atualizados. Recarregue a página.";
+    } else if (periodData) {
+      countsStatus.classList.remove("error");
+      countsStatus.textContent = "";
+    }
+    let total = 0;
+    for (const [index, button] of periodButtons.entries()) {
+      if (periodData && !mismatch) {
+        const stats = periodData.bands[index].satellites;
+        const sensors = satellite === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite];
+        total += sensors.reduce((sum, sensor) => sum + countSelection(stats[sensor]), 0);
+      }
+      const text = periodData && !mismatch ? formatNumber.format(total) : "—";
+      const count = button.querySelector(".fire-period-count");
+      count.textContent = text;
+      count.style.setProperty("--count-length", String(text.length));
+      button.setAttribute("aria-label", `${button.dataset.fireWindow}: ${text === "—" ? "contagem indisponível" : `${text} focos acumulados`}`);
+    }
+  }
+
+  async function loadPeriodCounts() {
+    countsStatus.textContent = "Carregando contagens dos períodos…";
+    try {
+      const next = await fetchJSON("./data/live/focos_contagens.json");
+      if (Number.isNaN(Date.parse(next.end_utc_inclusive)) || !Array.isArray(next.bands) ||
+          next.bands.length !== FIRE_AGE_BANDS.length || next.bands.some((band, index) =>
+            band.window !== FIRE_AGE_BANDS[index].key ||
+            ["NOAA-20", "NOAA-21"].some((sensor) => !validStats(band.satellites?.[sensor]))) ||
+          (next.trend_24h !== undefined && ["atual", "anterior"].some((key) =>
+            ["NOAA-20", "NOAA-21"].some((sensor) => !validStats(next.trend_24h?.[key]?.[sensor]))))) {
+        throw new Error("Formato das contagens inválido.");
+      }
+      periodData = next;
+      renderPeriodCounts();
+      renderTrend();
+    } catch (error) {
+      periodData = undefined;
+      countsStatus.classList.add("error");
+      countsStatus.textContent = `Contagens dos períodos indisponíveis: ${error.message}`;
+      renderPeriodCounts();
+      renderTrend();
+    }
+  }
+
+  function renderTrend() {
+    const end = data && Date.parse(data.metadata.end_utc_inclusive);
+    const dailyMismatch = dailyData && data && Date.parse(dailyData.end_utc_inclusive) !== end;
+    const periodMismatch = periodData && ((data && Date.parse(periodData.end_utc_inclusive) !== end) ||
+      (dailyData && Date.parse(periodData.end_utc_inclusive) !== Date.parse(dailyData.end_utc_inclusive)));
+    const sensors = satellite === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite];
+    const days = dailyData && !dailyMismatch ? dailyData.days.map((day) => ({
+      date: day.date,
+      value: sensors.reduce((sum, sensor) => sum + countSelection(day.satellites[sensor]), 0),
+    })) : [];
+    const rolling = periodData?.trend_24h && !periodMismatch ? Object.fromEntries(
+      ["atual", "anterior"].map((key) => [key, sensors.reduce((sum, sensor) =>
+        sum + countSelection(periodData.trend_24h[key][sensor]), 0)]),
+    ) : null;
+    let statusError;
+    if (dailyMismatch) {
+      statusError = "Evolução indisponível: os dados foram atualizados. Recarregue a página.";
+    } else if (periodMismatch) {
+      statusError = "Comparação de 24h indisponível: dados atualizados. Recarregue a página.";
+    } else if (dailyError) {
+      statusError = `Evolução diária indisponível: ${dailyError}`;
+    }
+    trend.render({ days, rolling, statusError });
+    trendStatus.classList.toggle("error", Boolean(statusError));
+  }
+
+  async function loadDaily() {
+    trendStatus.textContent = "Carregando evolução diária…";
+    try {
+      const next = await fetchJSON("./data/live/focos_diarios.json");
+      const end = new Date(next.end_utc_inclusive);
+      const midnight = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+      if (Number.isNaN(end.getTime()) || !Array.isArray(next.days) || next.days.length > 60 ||
+          next.days.some((day, index) =>
+            day.date !== new Date(midnight - (next.days.length - index) * 86400000).toISOString().slice(0, 10) ||
+            ["NOAA-20", "NOAA-21"].some((sensor) => !validStats(day.satellites?.[sensor])))) {
+        throw new Error("Formato ou período dos dados diários inválido.");
+      }
+      dailyData = next;
+      dailyError = undefined;
+      renderTrend();
+    } catch (error) {
+      dailyData = undefined;
+      dailyError = error.message;
+      renderTrend();
+    }
   }
 
   async function loadHistorical() {
@@ -393,7 +687,8 @@ export function initOperationalFires(map, L) {
         }))) throw new Error("Formato ou período do histórico inválido.");
       historicalData = next;
       status.classList.remove("error");
-      status.textContent = `Média de ${year - 10}–${year - 1}: NPP-375 até 2019 e NOAA-20 desde 2020, das 10h às 22h em Manaus. Inclui apenas meses com registros diários; isso não garante cobertura completa. A série de referência difere dos focos atuais, que usam o satélite selecionado e 24h UTC. O mês corrente é parcial.`;
+      status.textContent = "";
+      $("monthly-baseline-note").textContent = monthlyReferenceNote(year);
       renderAnnual();
     } catch (error) {
       historicalData = undefined;
@@ -429,7 +724,7 @@ export function initOperationalFires(map, L) {
     selectedEntries = [];
     if (data) {
       for (const entry of data.entries) {
-        if (satellite.value !== "ambos" && entry.properties.satellite !== satellite.value) continue;
+        if (satellite !== "ambos" && entry.properties.satellite !== satellite) continue;
         if (bandOnly && entry.band !== currentWindow) continue;
         for (const kind of areaKinds) {
           for (const id of entry.properties.areas[kind]) counts[kind].set(id, (counts[kind].get(id) || 0) + 1);
@@ -449,6 +744,8 @@ export function initOperationalFires(map, L) {
       status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatTime.format(start)}–${formatTime.format(displayEnd)} UTC · ${formatLocalTime.format(start)}–${formatLocalTime.format(displayEnd)} (${localZone}). Dados provisórios.${stale ? " Atualização atrasada: o período termina na última atualização, não no horário atual." : ""}`;
     }
     renderTerritory(counts, selectedEntries.length, sensorCounts);
+    renderPeriodCounts();
+    renderTrend();
     renderAnnual();
     if (map.hasLayer(fireLayer)) fireLayer.schedule();
   }
@@ -545,9 +842,9 @@ export function initOperationalFires(map, L) {
     }
   }
 
-  function setSelection(kind, ids, name, zoomIds = null) {
+  function setSelection(kind, ids, name, zoomIds = null, mapName = name) {
     clearNavigationError();
-    selection = { kind, ids: new Set(ids), name };
+    selection = { kind, ids: new Set(ids), name, mapName };
     renderBreadcrumb();
     refreshStyles();
     render();
@@ -634,7 +931,7 @@ export function initOperationalFires(map, L) {
     stateSelection = municipalityScope.size === 1 ? { id: state.id, name: state.nome } : null;
     const version = ++selectionVersion;
     territoryStatus.classList.remove("error");
-    setSelection("municipios", [id], item.nome);
+    setSelection("municipios", [id], item.nome, null, `${item.nome} - ${item.uf}`);
     showMunicipalities(municipalityScope, version, new Set(zoom ? [id] : []));
   }
 
@@ -782,7 +1079,15 @@ export function initOperationalFires(map, L) {
     bandButton.setAttribute("aria-pressed", String(bandOnly));
     render();
   });
-  satellite.addEventListener("change", render);
+  for (const button of satelliteButtons) button.addEventListener("click", () => {
+    satellite = button.dataset.fireSatellite;
+    for (const option of satelliteButtons) {
+      const active = option === button;
+      option.classList.toggle("active", active);
+      option.setAttribute("aria-pressed", String(active));
+    }
+    render();
+  });
   document.addEventListener("click", (event) => {
     const path = event.composedPath();
     if (!territoryMenu.hidden && !path.includes(territoryMenu) && !path.includes(breadcrumb)) closeMenu();
@@ -794,9 +1099,27 @@ export function initOperationalFires(map, L) {
   renderBreadcrumb();
   loadTerritories();
   load();
+  loadPeriodCounts();
+  loadDaily();
   loadAnnual();
   loadHistorical();
   return {
+    getSelectionBounds() {
+      if (selection.kind === "amazonia") return stateLayer ? stateLayer.getBounds() : L.latLngBounds(AMAZONIA_BOUNDS);
+      const layer = selection.kind === "estados" ? stateLayer :
+        selection.kind === "municipios" ? municipalityLayer : areaBoundaryLayers[selection.kind];
+      if (!layer) return null;
+      const targets = layer.getLayers().filter((item) => {
+        const properties = item.feature.properties;
+        const id = selection.kind === "estados" ? properties.abbrev_state :
+          selection.kind === "municipios" ? String(properties.code_muni) : properties.area_id;
+        return selection.ids.has(id);
+      });
+      if (targets.length !== selection.ids.size) return null;
+      const bounds = L.latLngBounds();
+      for (const target of targets) bounds.extend(target.getBounds());
+      return bounds;
+    },
     setVisible(value) {
       if (visible === value) return;
       closeMenu();
