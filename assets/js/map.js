@@ -1,6 +1,6 @@
 import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=25";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=26";
 
 const $ = (id) => document.getElementById(id);
 const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];

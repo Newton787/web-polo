@@ -111,7 +111,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(product["trend_24h"]["atual"]["NOAA-20"]["ucs"], [[[], 1], [["a", "b"], 2]])
         self.assertEqual(product["trend_24h"]["anterior"]["NOAA-21"]["ucs"], [[["a"], 1]])
 
-    def test_daily_counts_exclude_partial_day_and_keep_60_days(self):
+    def test_daily_counts_keep_60_complete_days_and_separate_partial_current_day(self):
         def feature(timestamp, sensor, ucs):
             return {"properties": {"acq_datetime_utc": timestamp, "satellite": sensor,
                                    "areas": {"estados": ["PA"], "municipios": ["1"], "ucs": ucs, "tis": []}}}
@@ -121,6 +121,8 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             feature("2026-12-06T00:00:00Z", "NOAA-20", ["a", "b"]),
             feature("2026-12-06T23:59:59Z", "NOAA-21", ["a"]),
             feature("2026-12-07T00:00:00Z", "NOAA-20", ["a"]),
+            feature("2026-12-07T08:00:00Z", "NOAA-20", ["b"]),
+            feature("2026-12-08T00:00:00Z", "NOAA-21", ["b"]),
         ], self.end)
         self.assertEqual(len(product["days"]), 60)
         self.assertEqual(product["days"][0]["date"], "2026-10-08")
@@ -130,6 +132,11 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(last["satellites"]["NOAA-20"]["ucs"], [[["a", "b"], 1]])
         self.assertEqual(last["satellites"]["NOAA-21"]["total"], 1)
         self.assertEqual(sum(d["satellites"]["NOAA-20"]["total"] for d in product["days"]), 1)
+        current = product["current_day"]
+        self.assertEqual(current["date"], "2026-12-07")
+        self.assertEqual(current["satellites"]["NOAA-20"]["total"], 1)
+        self.assertEqual(current["satellites"]["NOAA-20"]["ucs"], [[["a"], 1]])
+        self.assertEqual(current["satellites"]["NOAA-21"]["total"], 0)
 
     def test_all_windows_are_nested_and_monthly_data_excludes_boundaries(self):
         lon, lat = Transformer.from_crs(5880, 4326, always_xy=True).transform(test_prepare_base_layers.X + 500, test_prepare_base_layers.Y + 500)
@@ -185,6 +192,8 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             daily = json.loads((root / "live" / "focos_diarios.json").read_text(encoding="utf-8"))
             self.assertEqual(len(daily["days"]), 60)
             self.assertEqual(daily["days"][-1]["date"], "2026-12-06")
+            self.assertEqual(daily["current_day"]["date"], "2026-12-07")
+            self.assertEqual(daily["current_day"]["satellites"]["NOAA-20"]["total"], 2)
             annual = json.loads((root / "live" / "focos_mensais.json").read_text(encoding="utf-8"))
             self.assertEqual(annual["year"], 2026)
             self.assertEqual(len(annual["months"]), 12)

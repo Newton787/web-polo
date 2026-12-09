@@ -631,6 +631,11 @@ export function initOperationalFires(map, L) {
       date: day.date,
       value: sensors.reduce((sum, sensor) => sum + countSelection(day.satellites[sensor]), 0),
     })) : [];
+    const currentDay = dailyData?.current_day && !dailyMismatch ? {
+      date: dailyData.current_day.date,
+      value: sensors.reduce((sum, sensor) => sum + countSelection(dailyData.current_day.satellites[sensor]), 0),
+      partial: true,
+    } : null;
     const rolling = periodData?.trend_24h && !periodMismatch ? Object.fromEntries(
       ["atual", "anterior"].map((key) => [key, sensors.reduce((sum, sensor) =>
         sum + countSelection(periodData.trend_24h[key][sensor]), 0)]),
@@ -643,7 +648,7 @@ export function initOperationalFires(map, L) {
     } else if (dailyError) {
       statusError = `Evolução diária indisponível: ${dailyError}`;
     }
-    trend.render({ days, rolling, statusError });
+    trend.render({ days, currentDay, rolling, statusError });
     trendStatus.classList.toggle("error", Boolean(statusError));
   }
 
@@ -654,6 +659,8 @@ export function initOperationalFires(map, L) {
       const end = new Date(next.end_utc_inclusive);
       const midnight = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
       if (Number.isNaN(end.getTime()) || !Array.isArray(next.days) || next.days.length > 60 ||
+          next.current_day?.date !== new Date(midnight).toISOString().slice(0, 10) ||
+          ["NOAA-20", "NOAA-21"].some((sensor) => !validStats(next.current_day.satellites?.[sensor])) ||
           next.days.some((day, index) =>
             day.date !== new Date(midnight - (next.days.length - index) * 86400000).toISOString().slice(0, 10) ||
             ["NOAA-20", "NOAA-21"].some((sensor) => !validStats(day.satellites?.[sensor])))) {

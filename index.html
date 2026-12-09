@@ -9,14 +9,14 @@
   <link rel="icon" href="./assets/img/polo-simbolo.png" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=29">
+  <link rel="stylesheet" href="./assets/css/style.css?v=30">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=26"></script>
+  <script type="module" src="./assets/js/map.js?v=27"></script>
 </head>
 <body>
   <header class="topbar">
@@ -127,17 +127,18 @@
             </div>
             <div id="trend-panel" role="tabpanel" aria-labelledby="trend-tab-7">
               <p id="trend-status" class="status-message" role="status" aria-live="polite">Carregando evolução diária…</p>
-              <div class="trend-legend"><span><i class="trend-daily"></i>Focos diários</span><span><i class="trend-mean"></i><span id="trend-legend-mean">Média móvel</span></span></div>
+              <div class="trend-legend"><span><i class="trend-daily"></i>Focos diários<i class="trend-partial" aria-hidden="true"></i>Dia atual parcial</span><span><i class="trend-mean"></i><span id="trend-legend-mean">Média móvel</span></span></div>
               <div class="trend-visual">
                 <canvas id="trend-chart" class="trend-chart" role="img" aria-label="Evolução diária dos focos e média móvel"></canvas>
               </div>
               <p id="trend-chart-error" class="status-message error" role="status" hidden></p>
-              <p id="trend-24h-note" class="subtle" hidden>A barra destacada mostra o último dia UTC completo, não as últimas 24 horas móveis.</p>
+              <p id="trend-24h-note" class="subtle" hidden>A barra hachurada e a média móvel incluem o dia UTC corrente, ainda parcial; isso não corresponde às últimas 24 horas móveis.</p>
               <details class="trend-details"><summary>Ver valores diários</summary><div id="trend-values"></div></details>
             </div>
             <details class="fire-info">
               <summary aria-label="Informações sobre evolução dos focos">info</summary>
               <p>As variações comparam períodos consecutivos; entre −15% e +15% indicam estabilidade. As janelas em dias usam dias UTC completos; a comparação de 24h é móvel até a atualização e usa a média de 3 dias como referência no gráfico.</p>
+              <p>No gráfico, a barra hachurada representa o dia UTC corrente parcial e entra no cálculo da média móvel; ela não altera as comparações percentuais, que continuam usando dias completos.</p>
               <p>A janela móvel de 24h inclui seu início exato; a janela do mapa o exclui. O gráfico respeita o território e o satélite, independentemente do período selecionado no mapa. Arquivos presentes não comprovam cobertura completa.</p>
             </details>
           </section>

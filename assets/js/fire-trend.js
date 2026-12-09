@@ -54,11 +54,13 @@ export function calcularSerieMediaMovel(valores, dias) {
 export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendMean, note, valuesContainer }) {
   let selecionada = 7;
   let chart;
-  let dados = { days: [], rolling: null };
+  let dados = { days: [], currentDay: null, rolling: null };
   const dataCurta = (date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 
   function atualizar() {
     const valores = dados.days.map((day) => day.value);
+    const diasDoGrafico = dados.currentDay ? [...dados.days, dados.currentDay] : dados.days;
+    const valoresDoGrafico = diasDoGrafico.map((day) => day.value);
     const resultados = new Map(windows.map((dias) => [dias, dias === 1
       ? calcularVariacao24h(dados.rolling?.atual, dados.rolling?.anterior)
       : calcularVariacaoJanela(valores, dias)]));
@@ -80,9 +82,9 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
     }
 
     const linhaDias = selecionada === 1 ? 3 : selecionada;
-    const serie = calcularSerieMediaMovel(valores, linhaDias);
-    const exibidos = dados.days.slice(-30).map((day, offset) => ({
-      ...day, mean: serie[serie.length - Math.min(30, dados.days.length) + offset],
+    const serie = calcularSerieMediaMovel(valoresDoGrafico, linhaDias);
+    const exibidos = diasDoGrafico.slice(-30).map((day, offset) => ({
+      ...day, mean: serie[serie.length - Math.min(30, diasDoGrafico.length) + offset],
     }));
     legendMean.textContent = `Média móvel (${linhaDias}d${selecionada === 1 ? ", referência" : ""})`;
     note.hidden = selecionada !== 1;
@@ -90,12 +92,13 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
 
     if (selecionada === 1) {
       status.textContent = dados.rolling
-        ? `Últimas 24h (${integer.format(dados.rolling.atual)} focos) vs. 24h anteriores · UTC`
+        ? `Últimas 24h (${integer.format(dados.rolling.atual)} focos) vs. 24h anteriores · gráfico inclui dia corrente parcial · UTC`
         : "Comparação de 24 horas indisponível.";
     } else if (exibidos.length) {
       const media = serie[serie.length - 1];
       const detalhe = media == null ? "histórico insuficiente" : `${decimal.format(media)}/dia`;
-      status.textContent = `${dataCurta(exibidos[0].date)}–${dataCurta(exibidos[exibidos.length - 1].date)} · média móvel de ${selecionada}d (${detalhe}) · UTC`;
+      const cobertura = dados.currentDay ? " · inclui dia corrente parcial" : "";
+      status.textContent = `${dataCurta(exibidos[0].date)}–${dataCurta(exibidos[exibidos.length - 1].date)} · média móvel de ${selecionada}d (${detalhe})${cobertura} · UTC`;
     } else {
       status.textContent = "Série diária indisponível.";
     }
@@ -118,12 +121,13 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
     const body = table.createTBody();
     for (const day of exibidos) {
       const row = body.insertRow();
-      for (const text of [day.date, integer.format(day.value), day.mean == null ? "—" : decimal.format(day.mean)]) {
+      for (const text of [`${day.date}${day.partial ? " (parcial)" : ""}`, integer.format(day.value), day.mean == null ? "—" : decimal.format(day.mean)]) {
         row.insertCell().textContent = text;
       }
     }
     valuesContainer.append(table);
-    canvas.setAttribute("aria-label", `Focos diários e média móvel de ${linhaDias} dias, de ${dataCurta(exibidos[0].date)} a ${dataCurta(exibidos[exibidos.length - 1].date)} em UTC.`);
+    const resumoParcial = dados.currentDay ? "; último dia parcial incluído na média móvel" : "";
+    canvas.setAttribute("aria-label", `Focos diários e média móvel de ${linhaDias} dias, de ${dataCurta(exibidos[0].date)} a ${dataCurta(exibidos[exibidos.length - 1].date)} em UTC${resumoParcial}.`);
     if (typeof Chart === "undefined") {
       chartError.textContent = "Gráfico indisponível: não foi possível carregar a biblioteca. Consulte os valores diários.";
       chartError.hidden = false;
@@ -147,6 +151,21 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
         ctx.restore();
       },
     };
+    const hatchCanvas = document.createElement("canvas");
+    hatchCanvas.width = 8;
+    hatchCanvas.height = 8;
+    const hatchContext = hatchCanvas.getContext("2d");
+    hatchContext.fillStyle = "#7f1d1d";
+    hatchContext.fillRect(0, 0, 8, 8);
+    hatchContext.strokeStyle = "#fb7185";
+    hatchContext.lineWidth = 2;
+    hatchContext.beginPath();
+    hatchContext.moveTo(-2, 8);
+    hatchContext.lineTo(8, -2);
+    hatchContext.moveTo(2, 10);
+    hatchContext.lineTo(10, 2);
+    hatchContext.stroke();
+    let hatchPattern;
     chart = new Chart(canvas, {
       type: "bar",
       plugins: [crosshair],
@@ -162,6 +181,10 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
         }, {
           type: "bar", label: "Focos diários", data: exibidos.map((day) => day.value),
           backgroundColor(context) {
+            if (exibidos[context.dataIndex].partial) {
+              hatchPattern ??= context.chart.ctx.createPattern(hatchCanvas, "repeat");
+              return hatchPattern;
+            }
             if (selecionada === 1 && context.dataIndex === exibidos.length - 1) return "rgba(248,113,113,.95)";
             const { ctx, chartArea } = context.chart;
             if (!chartArea) return "rgba(239,68,68,.85)";
@@ -183,7 +206,12 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
           tooltip: {
             backgroundColor: "rgba(15,19,23,.92)", borderColor: "rgba(255,255,255,.1)",
             borderWidth: 1, titleColor: "#f0f3f6", bodyColor: "#f0f3f6",
-            callbacks: { label: (context) => `${context.dataset.label}: ${decimal.format(context.parsed.y)}` },
+            callbacks: {
+              label: (context) => {
+                const parcial = context.dataset.type === "bar" && exibidos[context.dataIndex].partial;
+                return `${context.dataset.label}${parcial ? " (parcial)" : ""}: ${decimal.format(context.parsed.y)}`;
+              },
+            },
           },
         },
         scales: {

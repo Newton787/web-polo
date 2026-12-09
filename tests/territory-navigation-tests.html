@@ -121,6 +121,7 @@
     const emptyStats = () => ({ total: 0, estados: [], municipios: [], ucs: [], tis: [] });
     const daily = {
       end_utc_inclusive: fires.metadata.end_utc_inclusive,
+      current_day: { date: "2026-01-08", satellites: annualSatellites },
       days: Array.from({ length: 60 }, (_, index) => ({
         date: new Date(Date.UTC(2026, 0, 8) - (60 - index) * 86400000).toISOString().slice(0, 10),
         satellites: index === 59 ? annualSatellites : { "NOAA-20": emptyStats(), "NOAA-21": emptyStats() },
@@ -287,6 +288,29 @@
         }
         check();
       });
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 3000;
+        function check() {
+          const chart = Chart.getChart(document.getElementById("trend-chart"));
+          if (chart?.data.labels.at(-1) === "08/01") resolve();
+          else if (Date.now() >= deadline) reject(new Error("Gráfico diário não carregou."));
+          else setTimeout(check, 10);
+        }
+        check();
+      });
+      const trendChart = Chart.getChart(document.getElementById("trend-chart"));
+      const lastSevenDays = trendChart?.data.datasets[1].data.slice(-7);
+      const partialChecks = {
+        date: trendChart?.data.labels.at(-1) === "08/01",
+        bar: trendChart?.data.datasets[1].data.at(-1) === trendChart?.data.datasets[1].data.at(-2),
+        mean: Math.abs(trendChart?.data.datasets[0].data.at(-1) -
+          lastSevenDays?.reduce((sum, value) => sum + value, 0) / 7) < 0.001,
+        hatch: trendChart?.getDatasetMeta(1).data.at(-1).options.backgroundColor instanceof CanvasPattern,
+        table: document.getElementById("trend-values").textContent.includes("2026-01-08 (parcial)"),
+        status: document.getElementById("trend-status").textContent.includes("dia corrente parcial"),
+      };
+      assert(Object.values(partialChecks).every(Boolean),
+        `Dia corrente parcial deve aparecer hachurado e entrar na média móvel: ${JSON.stringify(partialChecks)}.`);
       const actualNow = Date.now;
       const dataEnd = Date.parse(fires.metadata.end_utc_inclusive);
       Date.now = () => dataEnd + 13 * 60 * 60 * 1000;
@@ -598,7 +622,7 @@
         document.querySelector('[data-fire-window="24h"] .fire-period-count').textContent === "2",
       "Contagens por janela devem respeitar a união de TIs sem duplicação.");
       const lastTrendRow = () => document.querySelector("#trend-values tbody tr:last-child");
-      assert(lastTrendRow().cells[1].textContent === "3" && lastTrendRow().cells[2].textContent === "0,4",
+      assert(lastTrendRow().cells[1].textContent === "3" && lastTrendRow().cells[2].textContent === "0,9",
         "Gráfico deve respeitar a união de territórios e calcular média móvel de 7 dias.");
       const chart = document.getElementById("trend-chart");
       assert(Chart.getChart(chart)?.data.datasets[1].data.at(-1) === 3 &&
@@ -609,19 +633,19 @@
         Chart.getChart(chart).data.datasets[0].borderDash.length > 0 && !document.getElementById("trend-24h-note").hidden,
       "24h deve mostrar o total móvel, a linha de referência tracejada e a distinção do dia UTC.");
       document.querySelector('[data-trend-days="30"]').click();
-      assert(lastTrendRow().cells[2].textContent === "0,1" &&
+      assert(lastTrendRow().cells[2].textContent === "0,2" &&
         document.querySelector('[data-trend-days="30"]').getAttribute("aria-selected") === "true",
-      "Média móvel de 30 dias deve usar 30 dias completos.");
+      "Média móvel de 30 dias deve incluir o dia parcial corrente.");
       const fullDays = daily.days;
       daily.days = fullDays.slice(-30);
       refreshSatellite();
       assert(document.querySelector('[data-trend-days="30"] .trend-change').textContent === "—" &&
-        document.getElementById("trend-status").textContent.includes("0,1/dia") && lastTrendRow().cells[2].textContent === "0,1",
+      document.getElementById("trend-status").textContent.includes("0,2/dia") && lastTrendRow().cells[2].textContent === "0,2",
       "Com 30 dias, a média existe, mas a comparação de 30 dias deve permanecer indisponível.");
       daily.days = fullDays;
       refreshSatellite();
       document.querySelector('[data-trend-days="15"]').click();
-      assert(lastTrendRow().cells[2].textContent === "0,2", "Média móvel de 15 dias deve usar 15 dias completos.");
+      assert(lastTrendRow().cells[2].textContent === "0,4", "Média móvel de 15 dias deve incluir o dia parcial corrente.");
       assert(document.getElementById("territory-list-title").textContent === "TERRAS INDÍGENAS", "Lista deve mostrar TIs.");
       controller.setVisible(false);
       clickText(path, "Terra indígena");
@@ -648,7 +672,7 @@
       selectSatellite("NOAA-20");
       assert(periodCount("6h") === "1" && periodCount("12h") === "1" && periodCount("24h") === "2",
         "Contagens devem respeitar o filtro de satélite mesmo na faixa isolada.");
-      assert(lastTrendRow().cells[1].textContent === "2" && lastTrendRow().cells[2].textContent === "0,1",
+      assert(lastTrendRow().cells[1].textContent === "2" && lastTrendRow().cells[2].textContent === "0,3",
         "Gráfico deve atualizar os valores ao trocar o satélite.");
       assert([...rows.querySelectorAll("button")].every((item) => item.style.getPropertyValue("--bar-width") === "0%" &&
         item.querySelector(".territory-rank-percent").textContent === "—"),

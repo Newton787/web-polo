@@ -157,6 +157,7 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .trend-legend span { display: flex; align-items: center; gap: 6px; }
 .trend-legend i { display: block; flex: none; }
 .trend-legend .trend-daily { width: 10px; height: 12px; border-radius: 2px 2px 0 0; background: linear-gradient(to bottom, var(--chart-red), transparent); }
+.trend-legend .trend-partial { width: 9px; height: 12px; border: 1px solid #fb7185; border-radius: 2px; background: repeating-linear-gradient(135deg, #7f1d1d 0 2px, #fb7185 2px 4px); }
 .trend-legend .trend-mean { width: 16px; height: 3px; border-radius: 2px; background: var(--chart-yellow); }
 .trend-visual { position: relative; height: 165px; margin-top: 8px; }
 .trend-chart { display: block; width: 100%; height: 100%; }

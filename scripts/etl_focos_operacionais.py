@@ -183,12 +183,16 @@ def window_counts(features, end):
 
 def daily_counts(features, end):
     last = end.date() - timedelta(days=1)
+    current = end.date()
     first = last - timedelta(days=59)
     counts = Counter()
     for feature in features:
         properties = feature["properties"]
-        day = datetime.fromisoformat(properties["acq_datetime_utc"].replace("Z", "+00:00")).date()
-        if first <= day <= last:
+        timestamp = datetime.fromisoformat(properties["acq_datetime_utc"].replace("Z", "+00:00"))
+        if timestamp > end:
+            continue
+        day = timestamp.date()
+        if first <= day <= last or day == current:
             sensor = properties["satellite"]
             counts[(day, sensor, "total", ())] += 1
             for kind in AREAS:
@@ -201,10 +205,19 @@ def daily_counts(features, end):
             for sensor in SENSORS
         }
         days.append({"date": day.isoformat(), "satellites": satellites})
+    current_satellites = {
+        sensor: {"total": counts[(current, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+        for sensor in SENSORS
+    }
     for (day, sensor, kind, ids), count in sorted(counts.items()):
         if kind != "total":
-            days[(day - first).days]["satellites"][sensor][kind].append([list(ids), count])
-    return {"end_utc_inclusive": end.isoformat().replace("+00:00", "Z"), "days": days}
+            target = current_satellites if day == current else days[(day - first).days]["satellites"]
+            target[sensor][kind].append([list(ids), count])
+    return {
+        "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
+        "days": days,
+        "current_day": {"date": current.isoformat(), "satellites": current_satellites},
+    }
 
 
 def load_records(contents, kind, start, end, expected_dates=None, expected_months=None, bbox=None):
