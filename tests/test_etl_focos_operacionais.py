@@ -105,6 +105,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
                                  feature(48.01, "NOAA-21", ["b"])], self.end)
         first, second, third = product["bands"][:3]
         self.assertEqual(first["satellites"]["NOAA-20"]["ucs"], [[["a", "b"], 1]])
+        self.assertEqual(first["satellites"]["NOAA-20"]["by_state"]["ucs"], [[[["PA"], ["a", "b"]], 1]])
         self.assertEqual(second["satellites"]["NOAA-21"]["ucs"], [[["a"], 1]])
         self.assertEqual(third["satellites"]["NOAA-20"]["ucs"], [[[], 1]])
         self.assertEqual(product["trend_24h"]["atual"]["NOAA-20"]["total"], 3)
@@ -136,6 +137,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(current["date"], "2026-12-07")
         self.assertEqual(current["satellites"]["NOAA-20"]["total"], 1)
         self.assertEqual(current["satellites"]["NOAA-20"]["ucs"], [[["a"], 1]])
+        self.assertEqual(current["satellites"]["NOAA-20"]["by_state"]["ucs"], [[[["PA"], ["a"]], 1]])
         self.assertEqual(current["satellites"]["NOAA-21"]["total"], 0)
 
     def test_all_windows_are_nested_and_monthly_data_excludes_boundaries(self):
@@ -207,6 +209,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
                 boundary = json.loads((root / "live" / f"limites_{kind}.geojson").read_text(encoding="utf-8"))
                 self.assertEqual({feature["properties"]["area_id"] for feature in boundary["features"]},
                                  {item["id"] for item in catalog[kind]})
+                self.assertTrue(all(isinstance(item["estados"], list) for item in catalog[kind]))
 
     def test_monthly_file_rejects_wrong_month(self):
         csv = b"id,lat,lon,satelite,data_hora_gmt\none,0,-54,NOAA-20,2026-10-01 06:00:00\n"
@@ -236,6 +239,7 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertTrue(january["available"])
         self.assertEqual(january["sensor"], "NPP-375")
         self.assertEqual(january["ucs"], [[["a", "b"], 32]])
+        self.assertEqual(january["by_state"]["ucs"], [[[["a", "b"], ["a", "b"]], 32]])
         february = result["months"][1]["reference"]
         self.assertTrue(february["available"])
         self.assertEqual(february["total"], 0)
@@ -249,12 +253,12 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
             root = Path(temp)
             for year in range(2016, 2026):
                 with gzip.open(root / f"focos_historicos_{year}.json.gz", "wt", encoding="utf-8") as file:
-                    json.dump({"year": year, "version": 2, "territory_sha256": territory_hash(boundary, layers)}, file)
+                    json.dump({"year": year, "version": 3, "territory_sha256": territory_hash(boundary, layers)}, file)
             with patch("scripts.historico_focos_mensais.load_areas", return_value=(boundary, layers, {})):
                 combine(root, None, root, 2026)
                 self.assertEqual(len(json.loads((root / "focos_historicos.json").read_text(encoding="utf-8"))["years"]), 10)
                 with gzip.open(root / "focos_historicos_2025.json.gz", "wt", encoding="utf-8") as file:
-                    json.dump({"year": 2025, "version": 2, "territory_sha256": "wrong"}, file)
+                    json.dump({"year": 2025, "version": 3, "territory_sha256": "wrong"}, file)
                 with self.assertRaisesRegex(ValueError, "incompatível"):
                     combine(root, None, root, 2026)
 

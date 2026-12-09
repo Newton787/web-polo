@@ -1,5 +1,5 @@
 import { fireAgeBand, FIRE_AGE_BANDS } from "./fire-age.js";
-import { initEvolucaoFocos } from "./fire-trend.js?v=11";
+import { initEvolucaoFocos } from "./fire-trend.js?v=12";
 
 export const AMAZONIA_BOUNDS = [[-18.5, -74.5], [6.5, -43.0]];
 
@@ -10,6 +10,13 @@ const formatTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeSt
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Manaus";
 const formatLocalTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: localZone });
 const areaKinds = ["estados", "municipios", "ucs", "tis"];
+const STATE_CROSS_KINDS = areaKinds.filter((kind) => kind !== "estados");
+const ucSpheres = ["Municipal", "Estadual", "Federal"];
+const ucSphereElementIds = {
+  Municipal: "uc-sphere-municipal",
+  Estadual: "uc-sphere-estadual",
+  Federal: "uc-sphere-federal",
+};
 const monthlyColorStops = [
   [-100, [52, 211, 153]], [-50.01, [65, 204, 168]],
   [-50, [110, 231, 183]], [-15.01, [120, 218, 180]], [-15, [156, 163, 175]],
@@ -66,6 +73,7 @@ function monthlyReferenceNote(year) {
 
 export function initOperationalFires(map, L) {
   const satelliteButtons = [...document.querySelectorAll("[data-fire-satellite]")];
+  const ucSphereButtons = [...document.querySelectorAll("[data-uc-sphere]")];
   const status = $("fires-status");
   const territoryStatus = $("territory-status");
   const boundaryStatus = $("boundary-status");
@@ -94,6 +102,7 @@ export function initOperationalFires(map, L) {
   firePane.style.pointerEvents = "none";
   let visible = true;
   let catalog;
+  let ucSphereById = new Map();
   let data;
   let annualData;
   let historicalData;
@@ -110,16 +119,21 @@ export function initOperationalFires(map, L) {
   let municipalityLayer;
   const areaBoundaryData = {};
   const areaBoundaryLayers = {};
+  const stateIdsByArea = { ucs: new Map(), tis: new Map() };
   let boundaryPreview = null;
   let boundaryVersion = 0;
   let displayedBoundary = null;
   let selection = { kind: "amazonia", ids: new Set(), name: "Amazônia Legal", mapName: "Amazônia Legal" };
   let stateSelection = null;
   let municipalityScope = null;
+  let parentStateScope = null;
+  let parentStateName = null;
   const navigationStates = { fires: null, anomaly: null };
   let selectionVersion = 0;
   let selectedEntries = [];
   let menuTrigger;
+  let browseKind = null;
+  let ucSphereFilter = null;
 
   function reportNavigationError(message) {
     navigationError.textContent = message;
@@ -210,7 +224,7 @@ export function initOperationalFires(map, L) {
 
   function closeMenu(restoreFocus = false) {
     territoryMenu.hidden = true;
-    if (boundaryPreview) {
+    if (boundaryPreview && boundaryPreview.kind !== browseKind) {
       boundaryPreview = null;
       syncAreaBoundaries();
     }
@@ -232,9 +246,36 @@ export function initOperationalFires(map, L) {
     ucs: "Unidades de conservação", tis: "Terras indígenas",
   };
 
-  function showAreaList(kind, stateId = null, withBack = false, stateIds = null) {
+  function activeStateScope() {
+    if (parentStateScope) return parentStateScope;
+    return selection.kind === "estados" ? selection.ids : null;
+  }
+
+  function activeStateName(scope = activeStateScope()) {
+    if (parentStateName) return parentStateName;
+    if (selection.kind === "estados") return selection.name;
+    if (!scope) return null;
+    if (scope.size === 1) {
+      return catalog.estados.find((item) => item.id === [...scope][0])?.nome || null;
+    }
+    return `${formatNumber.format(scope.size)} estados`;
+  }
+
+  function areaInStateScope(kind, item, scope) {
+    if (!scope) return true;
+    if (kind === "municipios") return scope.has(item.uf);
+    if (kind === "ucs" || kind === "tis") {
+      return (item.estados || []).some((id) => scope.has(id));
+    }
+    return false;
+  }
+
+  function showAreaList(kind, stateId = null, withBack = false, stateIds = null, initialIds = null) {
     territoryMenu.replaceChildren();
-    if (withBack) territoryMenu.append(menuButton("‹ Tipos de território", showRootMenu));
+    if (withBack) territoryMenu.append(menuButton("‹ Tipos de território", () => {
+      if (activeStateScope()) showFilterMenu();
+      else showRootMenu();
+    }));
     const heading = document.createElement("strong");
     heading.textContent = stateId ? `Municípios — ${stateId}` : categoryNames[kind];
     territoryMenu.append(heading);
@@ -243,7 +284,7 @@ export function initOperationalFires(map, L) {
     search.placeholder = "Buscar território";
     search.setAttribute("aria-label", `Buscar em ${heading.textContent}`);
     territoryMenu.append(search);
-    const draft = new Set(selection.kind === kind ? selection.ids : []);
+    const draft = new Set(initialIds || (selection.kind === kind ? selection.ids : []));
     boundaryPreview = kind === "ucs" || kind === "tis" ? { kind, ids: draft } : null;
     syncAreaBoundaries();
     const summary = document.createElement("p");
@@ -263,7 +304,8 @@ export function initOperationalFires(map, L) {
     }
     actions.append(clear, apply);
     const items = catalog[kind]
-      .filter((item) => (!stateId || item.uf === stateId) && (!stateIds || stateIds.has(item.uf)))
+      .filter((item) => (!stateId || item.uf === stateId) &&
+        (!stateIds || areaInStateScope(kind, item, stateIds)))
       .slice().sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     function updateList() {
       const query = search.value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
@@ -300,10 +342,6 @@ export function initOperationalFires(map, L) {
   }
 
   function showRootMenu() {
-    if (boundaryPreview) {
-      boundaryPreview = null;
-      syncAreaBoundaries();
-    }
     territoryMenu.replaceChildren();
     territoryMenu.append(menuButton("Toda a Amazônia Legal", () => finishMenuSelection(() => selectAmazonia(true))));
     if (!catalog) {
@@ -313,8 +351,49 @@ export function initOperationalFires(map, L) {
       return;
     }
     for (const kind of areaKinds) {
-      territoryMenu.append(menuButton(categoryNames[kind], () => showAreaList(kind, null, true)));
+      territoryMenu.append(menuButton(categoryNames[kind], () => browseCategory(kind)));
     }
+  }
+
+  function showFilterMenu() {
+    territoryMenu.replaceChildren();
+    const heading = document.createElement("strong");
+    heading.textContent = "Adicionar filtro territorial";
+    territoryMenu.append(heading);
+    const kinds = activeStateScope()
+      ? areaKinds.filter((item) => item !== "estados") : areaKinds;
+    for (const kind of kinds) {
+      territoryMenu.append(menuButton(categoryNames[kind], () => browseCategory(kind, true)));
+    }
+  }
+
+  function browseCategory(kind, preserveStateScope = false) {
+    closeMenu();
+    const scope = preserveStateScope && kind !== "estados" ? activeStateScope() : null;
+    const scopeName = scope ? activeStateName(scope) : null;
+    if (scope) {
+      const stateIds = new Set(scope);
+      setSelection("estados", stateIds, scopeName, null, scopeName, stateIds, scopeName);
+      stateSelection = stateIds.size === 1
+        ? { id: [...stateIds][0], name: scopeName } : null;
+      municipalityScope = stateIds;
+    } else {
+      parentStateScope = null;
+      parentStateName = null;
+      selectAmazonia(true);
+    }
+    browseKind = kind;
+    if (kind === "ucs" || kind === "tis") {
+      boundaryPreview = { kind, ids: new Set() };
+      syncAreaBoundaries();
+    } else if (kind === "municipios") {
+      municipalityScope = scope ? new Set(scope) : new Set(catalog.estados.map((item) => item.id));
+      const version = ++selectionVersion;
+      showMunicipalities(municipalityScope, version, new Set());
+    }
+    render();
+    renderBreadcrumb();
+    breadcrumb.lastElementChild.focus();
   }
 
   function openMenu(trigger, level) {
@@ -330,8 +409,14 @@ export function initOperationalFires(map, L) {
         const id = stateSelection.id;
         finishMenuSelection(() => selectState(id, true));
       }));
-    } else if (selection.kind === "municipios") showAreaList("municipios", stateSelection?.id, false, municipalityScope);
-    else showAreaList(selection.kind);
+    } else if (level === "state-scope") {
+      showAreaList("estados", null, true, null, activeStateScope());
+    } else if (level === "add") showFilterMenu();
+    else if (level === "browse") showAreaList(browseKind, null, true, activeStateScope());
+    else if (level === "category") showAreaList(selection.kind, null, true, parentStateScope);
+    else if (selection.kind === "municipios") {
+      showAreaList("municipios", stateSelection?.id, false, municipalityScope, selection.ids);
+    } else showAreaList(selection.kind, null, false, parentStateScope);
   }
 
   function renderBreadcrumb() {
@@ -346,11 +431,33 @@ export function initOperationalFires(map, L) {
       breadcrumb.append(button);
     }
     addLevel("Amazônia Legal", "root");
-    if (stateSelection) addLevel(stateSelection.name, "state");
-    if (selection.kind !== "amazonia" && (selection.kind !== "estados" || !stateSelection)) {
+    if (parentStateScope) {
+      addLevel(activeStateName(parentStateScope), parentStateScope.size === 1 ? "state" : "state-scope");
+    } else if (stateSelection) {
+      addLevel(stateSelection.name, "state");
+    } else if (!browseKind && selection.kind === "estados") {
+      addLevel(selection.name, "state-scope");
+    }
+    if (browseKind) {
+      addLevel(categoryNames[browseKind], "browse");
+    } else if (parentStateScope && selection.kind !== "estados") {
+      addLevel(categoryNames[selection.kind], "category");
       const suffix = selection.kind === "municipios" && selection.ids.size === 1
         ? selection.mapName.slice(selection.name.length) : "";
       addLevel(selection.name, "selected", suffix);
+    } else if (selection.kind !== "amazonia" && selection.kind !== "estados") {
+      const suffix = selection.kind === "municipios" && selection.ids.size === 1
+        ? selection.mapName.slice(selection.name.length) : "";
+      addLevel(selection.name, "selected", suffix);
+    }
+    if (catalog && !browseKind && (selection.kind === "amazonia" || selection.kind === "estados")) {
+      const add = menuButton("+", (event) => openMenu(event.currentTarget, "add"));
+      add.className = "territory-add-filter";
+      add.title = "Adicionar filtro territorial";
+      add.setAttribute("aria-label", "Adicionar filtro territorial");
+      add.setAttribute("aria-expanded", "false");
+      add.setAttribute("aria-controls", "territory-menu");
+      breadcrumb.append(add);
     }
     if (window.matchMedia("(max-width: 800px)").matches) breadcrumb.scrollLeft = breadcrumb.scrollWidth;
   }
@@ -364,19 +471,29 @@ export function initOperationalFires(map, L) {
       $(`${id}-note`).textContent = selected ? "Focos de calor" : "Não selecionado";
     }
     $("territory-total-source").textContent = satellite === "ambos" ? "NOAA-20 + NOAA-21" : `Filtro: ${satellite}`;
-    $("map-place").textContent = selection.mapName;
+    renderUcSphereMetrics();
+    const stateScope = activeStateScope();
+    const nestedName = stateScope && browseKind
+      ? `${activeStateName(stateScope)} · ${categoryNames[browseKind]}`
+      : stateScope && parentStateScope && selection.kind !== "estados"
+        ? `${activeStateName(stateScope)} · ${selection.mapName}`
+        : null;
+    $("map-place").textContent = nestedName || (browseKind ? categoryNames[browseKind] : selection.mapName);
     const description = visible ? "Focos de calor · limites simplificados" : "Anomalia · grade de 5 km";
     $("map-description").textContent = description;
     $("mobile-map-description").textContent = description;
     const list = $("territory-list");
     list.replaceChildren();
     if (!catalog) return;
-    const kind = stateSelection ? "municipios" :
-      (selection.kind === "amazonia" || selection.kind === "estados" ? "estados" : selection.kind);
-    $("territory-list-title").textContent = stateSelection ? `MUNICÍPIOS — ${stateSelection.id}` : categoryNames[kind].toLocaleUpperCase("pt-BR");
+    const kind = browseKind || (stateSelection && !parentStateScope ? "municipios" :
+      (selection.kind === "amazonia" || selection.kind === "estados" ? "estados" : selection.kind));
+    $("territory-list-title").textContent = !browseKind && stateSelection && !parentStateScope
+      ? `MUNICÍPIOS — ${stateSelection.id}` : categoryNames[kind].toLocaleUpperCase("pt-BR");
     const items = catalog[kind].filter((item) =>
-      (!stateSelection || item.uf === stateSelection.id) &&
-      (selection.kind !== kind || selection.ids.has(item.id)));
+      (!stateSelection || browseKind || parentStateScope || item.uf === stateSelection.id) &&
+      (!parentStateScope || areaInStateScope(kind, item, parentStateScope)) &&
+      (selection.kind !== kind || selection.ids.has(item.id)) &&
+      (kind !== "ucs" || !ucSphereFilter || item.esfera === ucSphereFilter));
     items.sort((a, b) => (counts[kind].get(b.id) || 0) - (counts[kind].get(a.id) || 0) || a.nome.localeCompare(b.nome, "pt-BR"));
     $("territory-list-summary").textContent = `${formatNumber.format(items.length)} ${items.length === 1 ? "território" : "territórios"} · ${data ? formatNumber.format(selectedCount) : "—"} ${selectedCount === 1 && data ? "foco" : "focos"}`;
     list.style.setProperty("--rank-width", `${Math.max(2, String(items.length).length)}ch`);
@@ -423,21 +540,24 @@ export function initOperationalFires(map, L) {
         : "dados indisponíveis"}.`);
       button.append(position, name, values, track);
       button.addEventListener("click", (event) => selectAreaFromInteraction(kind, item.id, event.shiftKey));
-      if (selection.kind !== "amazonia") {
-        const returnToState = selection.kind === "municipios";
+      if (!browseKind && selection.kind !== "amazonia") {
+        const returnToState = selection.kind === "municipios" && !parentStateScope;
         const stateId = returnToState ? item.uf : stateSelection?.id || (kind === "estados" ? item.id : null);
+        const backLabel = parentStateScope ? `Voltar para ${activeStateName()}`
+          : returnToState ? `Voltar de ${item.nome} para o estado ${stateId}`
+            : "Voltar para Amazônia Legal";
         const row = document.createElement("div");
         row.className = "territory-rank-with-back";
         const back = document.createElement("button");
         back.type = "button";
         back.className = "territory-rank-back";
         back.textContent = "‹";
-        back.setAttribute("aria-label", returnToState
-          ? `Voltar de ${item.nome} para o estado ${stateId}`
-          : "Voltar para Amazônia Legal");
-        back.title = returnToState ? `Voltar para ${stateId}` : "Voltar para Amazônia Legal";
+        back.setAttribute("aria-label", backLabel);
+        back.title = parentStateScope ? activeStateName()
+          : returnToState ? `Voltar para ${stateId}` : "Voltar para Amazônia Legal";
         back.addEventListener("click", () => {
           if (returnToState) selectState(stateId, true);
+          else if (parentStateScope) selectParentStates(true);
           else selectAmazonia(true);
           const targetId = returnToState ? item.id : stateId;
           const target = [...list.querySelectorAll(".territory-rank-item")]
@@ -452,10 +572,68 @@ export function initOperationalFires(map, L) {
     }
   }
 
+  function renderUcSphereMetrics() {
+    const section = $("uc-sphere-section");
+    const active = browseKind === "ucs" || selection.kind === "ucs";
+    section.hidden = !active;
+    if (!active) return;
+    const counts = new Map(ucSpheres.map((sphere) => [sphere, 0]));
+    if (data && catalog) {
+      for (const entry of selectedEntries) {
+        for (const sphere of new Set(scopedUcIds(entry.properties.areas)
+          .map((id) => ucSphereById.get(id)).filter((value) => counts.has(value)))) {
+          counts.set(sphere, counts.get(sphere) + 1);
+        }
+      }
+    }
+    for (const sphere of ucSpheres) {
+      const button = ucSphereButtons.find((item) => item.dataset.ucSphere === sphere);
+      const selected = ucSphereFilter === sphere;
+      const value = data && catalog && (!ucSphereFilter || selected) ? formatNumber.format(counts.get(sphere)) : "—";
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+      $(ucSphereElementIds[sphere]).textContent = value;
+      $(`${ucSphereElementIds[sphere]}-note`).textContent = ucSphereFilter && !selected
+        ? "Não selecionada" : selected ? "Filtro ativo" : "Focos de calor";
+      const countLabel = value === "—" ? "fora do filtro" : `${value} ${value === "1" ? "foco" : "focos"}`;
+      const actionLabel = selected ? "clique novamente para limpar o filtro" :
+        ucSphereFilter ? "clique para trocar o filtro" : "clique para filtrar";
+      button.setAttribute("aria-label", `${button.querySelector("span").textContent}: ${countLabel}; ${actionLabel}.`);
+    }
+  }
+
+  function scopedUcIds(areas) {
+    return selection.kind === "ucs" && !browseKind
+      ? areas.ucs.filter((id) => selection.ids.has(id))
+      : areas.ucs;
+  }
+
+  function matchesUcSphere(areas) {
+    return !ucSphereFilter || scopedUcIds(areas).some((id) => ucSphereById.get(id) === ucSphereFilter);
+  }
+
   function countSelection(stats) {
-    return selection.kind === "amazonia" ? stats.total :
-      stats[selection.kind].reduce((sum, [ids, count]) =>
-        sum + (ids.some((id) => selection.ids.has(id)) ? count : 0), 0);
+    const kind = browseKind || selection.kind;
+    if (kind === "amazonia") return stats.total;
+    const stateScope = parentStateScope || (browseKind && selection.kind === "estados" ? selection.ids : null);
+    if (stateScope && kind !== "estados") {
+      const selectedAreas = !browseKind && selection.kind === kind ? selection.ids : null;
+      return stats.by_state[kind].reduce((sum, [[states, ids], count]) => {
+        if (!states.some((id) => stateScope.has(id))) return sum;
+        const matchingIds = selectedAreas ? ids.filter((id) => selectedAreas.has(id)) : ids;
+        if (!matchingIds.length) return sum;
+        if (kind === "ucs" && ucSphereFilter &&
+            !matchingIds.some((id) => ucSphereById.get(id) === ucSphereFilter)) return sum;
+        return sum + count;
+      }, 0);
+    }
+    return stats[kind].reduce((sum, [ids, count]) => {
+      const selectedIds = browseKind ? ids : ids.filter((id) => selection.ids.has(id));
+      if (!selectedIds.length) return sum;
+      if (kind === "ucs" && ucSphereFilter &&
+          !selectedIds.some((id) => ucSphereById.get(id) === ucSphereFilter)) return sum;
+      return sum + count;
+    }, 0);
   }
 
   function renderAnnual() {
@@ -569,7 +747,14 @@ export function initOperationalFires(map, L) {
       Array.isArray(stats[kind]) && !stats[kind].some((group) => !Array.isArray(group) || group.length !== 2 ||
         !Array.isArray(group[0]) || group[0].some((id) => typeof id !== "string") ||
         !Number.isSafeInteger(group[1]) || group[1] <= 0) &&
-      stats[kind].reduce((sum, group) => sum + group[1], 0) === stats.total);
+      stats[kind].reduce((sum, group) => sum + group[1], 0) === stats.total) &&
+      STATE_CROSS_KINDS.every((kind) =>
+        Array.isArray(stats.by_state?.[kind]) &&
+        !stats.by_state[kind].some((group) => !Array.isArray(group) || group.length !== 2 ||
+          !Array.isArray(group[0]) || group[0].length !== 2 ||
+          group[0].some((ids) => !Array.isArray(ids) || ids.some((id) => typeof id !== "string")) ||
+          !Number.isSafeInteger(group[1]) || group[1] <= 0) &&
+        stats.by_state[kind].reduce((sum, group) => sum + group[1], 0) === stats.total);
   }
 
   function renderPeriodCounts() {
@@ -728,15 +913,30 @@ export function initOperationalFires(map, L) {
   function render() {
     const counts = Object.fromEntries(areaKinds.map((kind) => [kind, new Map()]));
     const sensorCounts = { "NOAA-20": 0, "NOAA-21": 0 };
+    const stateScope = parentStateScope || (browseKind && selection.kind === "estados" ? selection.ids : null);
+    const nestedKind = browseKind || (parentStateScope ? selection.kind : null);
     selectedEntries = [];
     if (data) {
       for (const entry of data.entries) {
         if (satellite !== "ambos" && entry.properties.satellite !== satellite) continue;
         if (bandOnly && entry.band !== currentWindow) continue;
-        for (const kind of areaKinds) {
-          for (const id of entry.properties.areas[kind]) counts[kind].set(id, (counts[kind].get(id) || 0) + 1);
+        if (stateScope && !entry.properties.areas.estados.some((id) => stateScope.has(id))) continue;
+        if (nestedKind) {
+          const scopedIds = entry.properties.areas[nestedKind];
+          if (!scopedIds.length || (!browseKind &&
+              !scopedIds.some((id) => selection.ids.has(id)))) continue;
+          for (const id of scopedIds) {
+            counts[nestedKind].set(id, (counts[nestedKind].get(id) || 0) + 1);
+          }
+        } else {
+          for (const kind of areaKinds) {
+            for (const id of entry.properties.areas[kind]) counts[kind].set(id, (counts[kind].get(id) || 0) + 1);
+          }
         }
-        if (selection.kind !== "amazonia" && !entry.properties.areas[selection.kind].some((id) => selection.ids.has(id))) continue;
+        if (!stateScope && browseKind && !entry.properties.areas[browseKind].length) continue;
+        if (!stateScope && !browseKind && selection.kind !== "amazonia" &&
+            !entry.properties.areas[selection.kind].some((id) => selection.ids.has(id))) continue;
+        if (ucSphereFilter && !matchesUcSphere(entry.properties.areas)) continue;
         selectedEntries.push(entry);
         sensorCounts[entry.properties.satellite] += 1;
       }
@@ -760,6 +960,7 @@ export function initOperationalFires(map, L) {
   function stateStyle(feature) {
     const active = (stateSelection && feature.properties.abbrev_state === stateSelection.id) ||
       (selection.kind === "estados" && selection.ids.has(feature.properties.abbrev_state)) ||
+      (parentStateScope && parentStateScope.has(feature.properties.abbrev_state)) ||
       (selection.kind === "municipios" && municipalityScope?.has(feature.properties.abbrev_state));
     return { color: active ? "#f0f3f6" : "#9ca9b9", weight: active ? 2 : 1, fillOpacity: 0, pane: "territoryPane" };
   }
@@ -772,8 +973,20 @@ export function initOperationalFires(map, L) {
   function areaBoundaryStyle(kind, feature) {
     const ids = boundaryPreview?.kind === kind ? boundaryPreview.ids :
       (selection.kind === kind ? selection.ids : new Set());
-    const active = ids.has(feature.properties.area_id);
-    return { color: active ? "#ff5252" : "#b9d1c5", weight: active ? 2 : 1, fillOpacity: active ? 0.08 : 0, fillColor: "#ff5252", pane: "territoryPane" };
+    const areaId = feature.properties.area_id;
+    const stateScope = activeStateScope();
+    const areaStates = stateIdsByArea[kind].get(areaId);
+    const inScope = !stateScope || [...(areaStates || [])].some((id) => stateScope.has(id));
+    const active = inScope && (ids.has(areaId) ||
+      (kind === "ucs" && ucSphereFilter && ucSphereById.get(areaId) === ucSphereFilter));
+    return {
+      color: active ? "#ff5252" : "#b9d1c5",
+      weight: active ? 2 : 1,
+      opacity: inScope ? 1 : 0,
+      fillOpacity: active ? 0.08 : 0,
+      fillColor: "#ff5252",
+      pane: "territoryPane",
+    };
   }
 
   function refreshStyles() {
@@ -822,6 +1035,9 @@ export function initOperationalFires(map, L) {
           style: (feature) => areaBoundaryStyle(kind, feature),
           onEachFeature: (feature, layer) => layer.on("click", (event) => {
             L.DomEvent.stopPropagation(event.originalEvent);
+            const stateScope = activeStateScope();
+            const areaStates = stateIdsByArea[kind].get(feature.properties.area_id);
+            if (stateScope && ![...(areaStates || [])].some((id) => stateScope.has(id))) return;
             if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
               selectAreaFromInteraction(kind, feature.properties.area_id, event.originalEvent.shiftKey);
             }
@@ -849,9 +1065,14 @@ export function initOperationalFires(map, L) {
     }
   }
 
-  function setSelection(kind, ids, name, zoomIds = null, mapName = name) {
+  function setSelection(kind, ids, name, zoomIds = null, mapName = name, scopeStateIds = null, scopeName = null) {
     clearNavigationError();
+    browseKind = null;
+    if (kind !== "ucs") ucSphereFilter = null;
+    boundaryPreview = null;
     selection = { kind, ids: new Set(ids), name, mapName };
+    parentStateScope = scopeStateIds ? new Set(scopeStateIds) : null;
+    parentStateName = parentStateScope ? scopeName : null;
     renderBreadcrumb();
     refreshStyles();
     render();
@@ -867,6 +1088,15 @@ export function initOperationalFires(map, L) {
     territoryStatus.classList.remove("error");
     if (states) territoryStatus.textContent = "Selecione um estado no mapa ou na lista.";
     if (zoom && stateLayer) map.fitBounds(stateLayer.getBounds(), { padding: [20, 20] });
+  }
+
+  function selectParentStates(zoom) {
+    if (!parentStateScope) return;
+    const ids = new Set(parentStateScope);
+    parentStateScope = null;
+    parentStateName = null;
+    if (ids.size === 1) selectState([...ids][0], zoom);
+    else selectAreas("estados", ids);
   }
 
   async function showMunicipalities(stateIds, version, zoomIds) {
@@ -930,6 +1160,9 @@ export function initOperationalFires(map, L) {
     const state = catalog.estados.find((entry) => entry.id === item.uf);
     if (!state) { territoryStatus.textContent = "Estado do município não encontrado."; territoryStatus.classList.add("error"); reportNavigationError(territoryStatus.textContent); return; }
     const keepScope = municipalityScope?.has(state.id) && (selection.kind === "estados" || selection.kind === "municipios");
+    const nestedStateIds = browseKind && selection.kind === "estados"
+      ? activeStateScope() : parentStateScope;
+    const nestedStateLabel = nestedStateIds ? activeStateName(nestedStateIds) : null;
     municipalityScope = keepScope ? municipalityScope : new Set([state.id]);
     if (municipalityLayer) {
       map.removeLayer(municipalityLayer);
@@ -938,7 +1171,8 @@ export function initOperationalFires(map, L) {
     stateSelection = municipalityScope.size === 1 ? { id: state.id, name: state.nome } : null;
     const version = ++selectionVersion;
     territoryStatus.classList.remove("error");
-    setSelection("municipios", [id], item.nome, null, `${item.nome} - ${item.uf}`);
+    setSelection("municipios", [id], item.nome, null, `${item.nome} - ${item.uf}`,
+      nestedStateIds, nestedStateLabel);
     showMunicipalities(municipalityScope, version, new Set(zoom ? [id] : []));
   }
 
@@ -959,6 +1193,8 @@ export function initOperationalFires(map, L) {
   }
 
   function selectAreas(kind, ids) {
+    const nestedStateIds = kind === "estados" ? null : activeStateScope();
+    const nestedStateLabel = nestedStateIds ? activeStateName(nestedStateIds) : null;
     const items = catalog[kind].filter((item) => ids.has(item.id));
     if (!items.length || items.length !== ids.size) {
       territoryStatus.textContent = "Seleção territorial inválida.";
@@ -985,10 +1221,13 @@ export function initOperationalFires(map, L) {
     const version = ++selectionVersion;
     if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
     municipalityScope = kind === "municipios" ? stateIds : kind === "estados" ? new Set(ids) : null;
-    stateSelection = parentState ? { id: parentState.id, name: parentState.nome } : null;
+    stateSelection = nestedStateIds?.size === 1
+      ? { id: [...nestedStateIds][0], name: nestedStateLabel }
+      : parentState ? { id: parentState.id, name: parentState.nome } : null;
     territoryStatus.classList.remove("error");
     const name = items.length === 1 ? items[0].nome : `${formatNumber.format(items.length)} ${categoryNames[kind].toLocaleLowerCase("pt-BR")}`;
-    setSelection(kind, ids, name, kind === "ucs" || kind === "tis" ? ids : null);
+    setSelection(kind, ids, name, kind === "ucs" || kind === "tis" ? ids : null, name,
+      nestedStateIds, nestedStateLabel);
     if (kind === "municipios") {
       showMunicipalities(stateIds, version, new Set(ids));
     } else if (kind === "estados") {
@@ -1013,9 +1252,17 @@ export function initOperationalFires(map, L) {
         fetchJSON("./data/live/territorios_focos.json"),
         fetchJSON("./data/live/limites_estados.geojson"),
       ]);
+      const stateIds = new Set(nextCatalog.estados?.map((item) => item.id));
       if (areaKinds.some((kind) => !Array.isArray(nextCatalog[kind]) || nextCatalog[kind].some((item) => typeof item.id !== "string" || typeof item.nome !== "string")) ||
+          nextCatalog.ucs.some((item) => !ucSpheres.includes(item.esfera)) ||
+          ["ucs", "tis"].some((kind) => nextCatalog[kind].some((item) =>
+            !Array.isArray(item.estados) || item.estados.some((id) => !stateIds.has(id)))) ||
           nextStates.type !== "FeatureCollection" || !Array.isArray(nextStates.features)) throw new Error("Catálogo ou limites estaduais inválidos.");
       catalog = nextCatalog;
+      ucSphereById = new Map(catalog.ucs.map((item) => [item.id, item.esfera]));
+      for (const kind of ["ucs", "tis"]) {
+        stateIdsByArea[kind] = new Map(catalog[kind].map((item) => [item.id, new Set(item.estados)]));
+      }
       states = nextStates;
       stateLayer = L.geoJSON(states, {
         pane: "territoryPane",
@@ -1095,6 +1342,12 @@ export function initOperationalFires(map, L) {
     }
     render();
   });
+  for (const button of ucSphereButtons) button.addEventListener("click", () => {
+    const sphere = button.dataset.ucSphere;
+    ucSphereFilter = ucSphereFilter === sphere ? null : sphere;
+    render();
+    if (browseKind === "ucs" || selection.kind === "ucs") refreshStyles();
+  });
   document.addEventListener("click", (event) => {
     const path = event.composedPath();
     if (!territoryMenu.hidden && !path.includes(territoryMenu) && !path.includes(breadcrumb)) closeMenu();
@@ -1130,10 +1383,16 @@ export function initOperationalFires(map, L) {
     setVisible(value) {
       if (visible === value) return;
       closeMenu();
-      navigationStates[visible ? "fires" : "anomaly"] = { selection, stateSelection, municipalityScope };
-      const next = navigationStates[value ? "fires" : "anomaly"] || { selection, stateSelection, municipalityScope };
+      navigationStates[visible ? "fires" : "anomaly"] = {
+        selection, stateSelection, municipalityScope, parentStateScope, parentStateName, browseKind, ucSphereFilter,
+      };
+      const next = navigationStates[value ? "fires" : "anomaly"] || {
+        selection, stateSelection, municipalityScope, parentStateScope, parentStateName, browseKind, ucSphereFilter,
+      };
       visible = value;
-      ({ selection, stateSelection, municipalityScope } = next);
+      ({ selection, stateSelection, municipalityScope, parentStateScope, parentStateName, browseKind, ucSphereFilter } = next);
+      boundaryPreview = browseKind === "ucs" || browseKind === "tis"
+        ? { kind: browseKind, ids: new Set() } : null;
       const version = ++selectionVersion;
       if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
       clearNavigationError();
@@ -1147,7 +1406,9 @@ export function initOperationalFires(map, L) {
         if (map.hasLayer(fireLayer)) map.removeLayer(fireLayer);
       }
       render();
-      if (municipalityScope?.size && (selection.kind === "estados" || selection.kind === "municipios")) {
+      if (browseKind === "municipios") {
+        showMunicipalities(activeStateScope() || new Set(catalog.estados.map((item) => item.id)), version, new Set());
+      } else if (municipalityScope?.size && (selection.kind === "estados" || selection.kind === "municipios")) {
         showMunicipalities(municipalityScope, version, new Set());
       }
     },

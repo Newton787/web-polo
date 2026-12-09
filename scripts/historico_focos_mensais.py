@@ -20,10 +20,10 @@ import shapely
 
 if __package__:
     from .etl_fishnet_anomalia import LOCAL_TIMEZONE, discover_csv_inputs, reference_mask, reference_sensor, required_utc_dates, resolve_csv_columns
-    from .etl_focos_operacionais import AREAS, DAILY_URL, MONTHLY_URL, load_areas
+    from .etl_focos_operacionais import AREAS, STATE_CROSS_AREAS, DAILY_URL, MONTHLY_URL, load_areas
 else:
     from etl_fishnet_anomalia import LOCAL_TIMEZONE, discover_csv_inputs, reference_mask, reference_sensor, required_utc_dates, resolve_csv_columns
-    from etl_focos_operacionais import AREAS, DAILY_URL, MONTHLY_URL, load_areas
+    from etl_focos_operacionais import AREAS, STATE_CROSS_AREAS, DAILY_URL, MONTHLY_URL, load_areas
 
 
 def aggregate_year(paths, year, boundary, layers):
@@ -70,15 +70,28 @@ def aggregate_year(paths, year, boundary, layers):
                 continue
             for month, count in points.groupby("month").size().items():
                 counts[(int(month), "total", ())] += int(count)
+            memberships_by_kind = {}
             for kind, frame in layers.items():
                 joined = gpd.sjoin(points[["geometry"]], frame[["area_id", "geometry"]], how="inner", predicate="intersects")
                 memberships = defaultdict(set)
                 for index, area in joined["area_id"].items():
                     memberships[index].add(area)
+                memberships_by_kind[kind] = memberships
                 groups = points[["month"]].copy()
                 groups["ids"] = [tuple(sorted(memberships.get(index, ()))) for index in groups.index]
                 for (month, ids), count in groups.groupby(["month", "ids"]).size().items():
                     counts[(int(month), kind, ids)] += int(count)
+            for kind in STATE_CROSS_AREAS:
+                groups = points[["month"]].copy()
+                groups["ids"] = [
+                    (
+                        tuple(sorted(memberships_by_kind["estados"].get(index, ()))),
+                        tuple(sorted(memberships_by_kind[kind].get(index, ()))),
+                    )
+                    for index in groups.index
+                ]
+                for (month, ids), count in groups.groupby(["month", "ids"]).size().items():
+                    counts[(int(month), f"by_state:{kind}", ids)] += int(count)
         logging.info("Histórico %s: %s", year, path)
     months = []
     for month in range(1, 13):
@@ -92,10 +105,15 @@ def aggregate_year(paths, year, boundary, layers):
             "observed_days": len(observed[month]),
             "total": counts[(month, "total", ())],
             **{kind: [] for kind in AREAS},
+            "by_state": {kind: [] for kind in STATE_CROSS_AREAS},
         }
         months.append({"month": month, "reference": stats})
     for (month, kind, ids), count in sorted(counts.items()):
-        if kind != "total":
+        if kind.startswith("by_state:"):
+            months[month - 1]["reference"]["by_state"][kind.removeprefix("by_state:")].append(
+                [[list(ids[0]), list(ids[1])], count]
+            )
+        elif kind != "total":
             months[month - 1]["reference"][kind].append([list(ids), count])
     return {"year": year, "months": months}
 
@@ -175,7 +193,7 @@ def combine(input_dir, territory, output_dir, current_year):
         path = input_dir / f"focos_historicos_{year}.json.gz"
         with gzip.open(path, "rt", encoding="utf-8") as file:
             item = json.load(file)
-        if item.get("year") != year or item.get("version") != 2 or item.get("territory_sha256") != fingerprint:
+        if item.get("year") != year or item.get("version") != 3 or item.get("territory_sha256") != fingerprint:
             raise ValueError(f"Histórico incompatível com o território ou a versão: {path}.")
         years.append(item)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -196,7 +214,7 @@ def export(input_dir, territory, output_dir, years):
         if not paths:
             raise ValueError(f"Sem arquivos históricos para {year}.")
         result = aggregate_year(paths, year, boundary, layers)
-        result.update({"version": 2, "territory_sha256": fingerprint})
+        result.update({"version": 3, "territory_sha256": fingerprint})
         output = output_dir / f"focos_historicos_{year}.json.gz"
         with gzip.open(output, "wt", encoding="utf-8") as file:
             json.dump(result, file, ensure_ascii=False, separators=(",", ":"), allow_nan=False)

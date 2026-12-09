@@ -1,6 +1,6 @@
 import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=26";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=36";
 
 const $ = (id) => document.getElementById(id);
 const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];
@@ -8,6 +8,32 @@ const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const signed = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
 const buttons = [...document.querySelectorAll("[data-days]")];
 let activeRequest;
+
+function configurePoloScrollAnimation() {
+  const svg = document.querySelector(".polo-scroll-animation svg");
+  if (!svg) return;
+
+  const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const animatedChildren = Array.from(svg.childNodes, (node) => node.cloneNode(true));
+  let motionReduced = false;
+
+  function updateMotion() {
+    if (preference.matches === motionReduced) return;
+    if (preference.matches) {
+      svg.querySelectorAll("animate, animateTransform").forEach((element) => element.remove());
+      motionReduced = true;
+    } else {
+      svg.replaceChildren(...animatedChildren.map((node) => node.cloneNode(true)));
+      motionReduced = false;
+    }
+  }
+
+  updateMotion();
+  if (preference.addEventListener) preference.addEventListener("change", updateMotion);
+  else preference.addListener(updateMotion);
+}
+
+configurePoloScrollAnimation();
 
 function formatDate(value) {
   const parts = value.split("-");
@@ -39,7 +65,13 @@ function init() {
   const proj4 = window.proj4;
   proj4.defs("EPSG:5880", "+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=GRS80 +units=m +no_defs");
   const projection = proj4("EPSG:5880", "EPSG:4326");
-  const map = L.map("map", { zoomControl: true, minZoom: 3, maxZoom: 15 });
+  const mobileLayout = window.matchMedia("(max-width: 800px)");
+  const map = L.map("map", {
+    zoomControl: true,
+    minZoom: 3,
+    maxZoom: 15,
+    zoomSnap: mobileLayout.matches ? 0.1 : 1,
+  });
   const basemapAttribution = 'Tiles &copy; Esri, HERE, Garmin, <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, and the GIS user community';
   for (const layer of ["World_Dark_Gray_Base", "World_Dark_Gray_Reference"]) {
     const tiles = L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${layer}/MapServer/tile/{z}/{y}/{x}`, {
@@ -49,10 +81,9 @@ function init() {
     tiles.on("tileerror", () => { $("tile-status").hidden = false; });
     tiles.addTo(map);
   }
-  map.fitBounds(AMAZONIA_BOUNDS, { padding: [20, 20] });
+  map.fitBounds(AMAZONIA_BOUNDS, { padding: mobileLayout.matches ? [4, 4] : [20, 20] });
   const fires = initOperationalFires(map, L);
   const mapArea = document.querySelector(".map-area");
-  const mobileLayout = window.matchMedia("(max-width: 800px)");
   let scrollFrame;
   const updateMapHeight = () => {
     scrollFrame = null;
@@ -263,6 +294,7 @@ function init() {
       $("fire-panel").hidden = anomaly;
       $("anomaly-panel").hidden = !anomaly;
       $("fire-map-legend").hidden = anomaly;
+      $("anomaly-map-legend").hidden = !anomaly;
       for (const name of ["fires", "anomaly"]) {
         const active = name === mode;
         $(`mode-${name}`).classList.toggle("active", active);

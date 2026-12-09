@@ -9,14 +9,14 @@
   <link rel="icon" href="./assets/img/polo-simbolo.png" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=30">
+  <link rel="stylesheet" href="./assets/css/style.css?v=52">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=27"></script>
+  <script type="module" src="./assets/js/map.js?v=41"></script>
 </head>
 <body>
   <header class="topbar">
@@ -50,6 +50,12 @@
             <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
           </ul>
         </section>
+        <section id="anomaly-map-legend" class="anomaly-map-legend" aria-labelledby="anomaly-map-legend-heading" hidden>
+          <div class="section-title"><h2 id="anomaly-map-legend-heading">DESVIO DA MÉDIA</h2><span>POR HEXÁGONO</span></div>
+          <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
+          <div class="legend-extra"><span class="purple-swatch"></span> Sem média histórica ou sem base para cálculo percentual</div>
+        </section>
       </div>
     </section>
 
@@ -57,9 +63,28 @@
       <div class="sidebar-body">
         <div class="sidebar-intro">
           <div class="eyebrow"><span class="eyebrow-line"></span> INTELIGÊNCIA TERRITORIAL</div>
-          <div class="sidebar-scroll-hint">Deslize para ver informações, filtros e gráficos ↓</div>
+          <div class="polo-scroll-invite">
+            <a href="#painel-territorial" class="polo-scroll-trigger" aria-label="Acessar filtros, recortes territoriais e gráficos">
+              <div class="polo-scroll-title">Explore o território</div>
+              <div class="polo-scroll-description">Filtros · Recortes territoriais · Gráficos</div>
+              <div class="polo-scroll-animation">
+                <svg width="30" height="32" viewBox="0 0 30 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <g stroke="#e65250" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                    <path d="M7 7 L15 15 L23 7">
+                      <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" repeatCount="indefinite" />
+                    </path>
+                    <path d="M7 16 L15 24 L23 16">
+                      <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" begin="0.4s" repeatCount="indefinite" />
+                    </path>
+                    <animateTransform attributeName="transform" type="translate" values="0 0;0 4;0 0" dur="1.8s" repeatCount="indefinite" />
+                  </g>
+                </svg>
+              </div>
+            </a>
+            <div class="polo-scroll-divider"></div>
+          </div>
         </div>
-        <div class="periods view-modes" role="group" aria-label="Selecionar análise">
+        <div id="painel-territorial" class="periods view-modes" role="group" aria-label="Selecionar análise">
           <button type="button" id="mode-fires" class="active" aria-pressed="true">Focos de calor</button>
           <button type="button" id="mode-anomaly" aria-pressed="false">Anomalia Focos de calor</button>
         </div>
@@ -77,6 +102,20 @@
                 <span>FOCOS NA SELEÇÃO</span><strong id="territory-total">—</strong><small id="territory-total-source">NOAA-20 + NOAA-21</small>
               </button>
             </div>
+          </section>
+          <section id="uc-sphere-section" class="uc-sphere-section" aria-label="Focos por esfera das unidades de conservação" hidden>
+            <div class="uc-sphere-metrics" role="group" aria-label="Filtrar focos por esfera de unidades de conservação" aria-describedby="uc-sphere-note">
+              <button type="button" class="territory-metric uc-sphere-metric" data-uc-sphere="Municipal" aria-pressed="false">
+                <span>UCs municipais</span><strong id="uc-sphere-municipal">—</strong><small id="uc-sphere-municipal-note">Focos de calor</small>
+              </button>
+              <button type="button" class="territory-metric uc-sphere-metric" data-uc-sphere="Estadual" aria-pressed="false">
+                <span>UCs estaduais</span><strong id="uc-sphere-estadual">—</strong><small id="uc-sphere-estadual-note">Focos de calor</small>
+              </button>
+              <button type="button" class="territory-metric uc-sphere-metric" data-uc-sphere="Federal" aria-pressed="false">
+                <span>UCs federais</span><strong id="uc-sphere-federal">—</strong><small id="uc-sphere-federal-note">Focos de calor</small>
+              </button>
+            </div>
+            <p id="uc-sphere-note" class="uc-sphere-note">Clique novamente para limpar o filtro. Focos em UCs sobrepostas podem aparecer em mais de uma esfera.</p>
           </section>
           <section class="control-section" aria-labelledby="fires-period-heading">
             <div class="section-title"><h2 id="fires-period-heading">PERÍODO DE ANÁLISE</h2><span>JANELA MÓVEL</span></div>
@@ -181,7 +220,7 @@
           <p id="load-status" class="status-message" role="status" aria-live="polite">Carregando dados do INPE…</p>
         </section>
 
-        <section class="control-section" aria-labelledby="legend-heading">
+        <section class="control-section anomaly-sidebar-legend" aria-labelledby="legend-heading">
           <div class="section-title"><h2 id="legend-heading">DESVIO DA MÉDIA</h2><span>POR HEXÁGONO</span></div>
           <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
           <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>

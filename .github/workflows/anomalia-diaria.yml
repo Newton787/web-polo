@@ -119,13 +119,13 @@ jobs:
             asset="focos_historicos_${y}.json.gz"
             if grep -Fxq "$asset" data/cache/historico-assets.txt; then
               gh release download "$tag" --pattern "$asset" --dir data/cache/historico-mensal
-            elif (( y == year-1 )); then
-              python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --download-year "$y" --output-dir data/cache/historico-mensal
-              gh release upload "$tag" "data/cache/historico-mensal/$asset"
-            else
-              echo "Agregado histórico ausente: $asset." >&2
-              exit 1
+              if python -c 'import gzip,json,sys; sys.exit(0 if json.load(gzip.open(sys.argv[1], "rt", encoding="utf-8")).get("version") == 3 else 1)' "data/cache/historico-mensal/$asset"; then
+                continue
+              fi
+              rm "data/cache/historico-mensal/$asset"
             fi
+            python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --download-year "$y" --output-dir data/cache/historico-mensal
+            gh release upload "$tag" "data/cache/historico-mensal/$asset" --clobber
           done
           python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --combine data/cache/historico-mensal --current-year "$year" --output-dir data/live
       - name: Atualizar focos operacionais

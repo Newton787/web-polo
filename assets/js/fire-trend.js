@@ -86,7 +86,7 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
     const exibidos = diasDoGrafico.slice(-30).map((day, offset) => ({
       ...day, mean: serie[serie.length - Math.min(30, diasDoGrafico.length) + offset],
     }));
-    legendMean.textContent = `Média móvel (${linhaDias}d${selecionada === 1 ? ", referência" : ""})`;
+    legendMean.textContent = `Média móvel (${linhaDias}d)`;
     note.hidden = selecionada !== 1;
     valuesContainer.replaceChildren();
 

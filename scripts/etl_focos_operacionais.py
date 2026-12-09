@@ -38,6 +38,7 @@ AREAS = {
     "ucs": ("uc_id", "nome_uc"),
     "tis": ("code_indigenous_land", "name_indigenous_land"),
 }
+STATE_CROSS_AREAS = tuple(kind for kind in AREAS if kind != "estados")
 TERRITORY_LAYERS = {
     "estados": "estados",
     "municipios": "municipios",
@@ -121,6 +122,9 @@ def add_annual_features(counts, ids, features, year):
         counts[(month, sensor, "total", ())] += 1
         for kind in AREAS:
             counts[(month, sensor, kind, tuple(properties["areas"][kind]))] += 1
+        states = tuple(properties["areas"]["estados"])
+        for kind in STATE_CROSS_AREAS:
+            counts[(month, sensor, f"by_state:{kind}", (states, tuple(properties["areas"][kind])))] += 1
 
 
 def annual_product(counts, end, urls):
@@ -128,10 +132,18 @@ def annual_product(counts, end, urls):
     for month in range(1, end.month + 1):
         satellites = {}
         for sensor in SENSORS:
-            satellites[sensor] = {"total": counts[(month, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+            satellites[sensor] = {
+                "total": counts[(month, sensor, "total", ())],
+                **{kind: [] for kind in AREAS},
+                "by_state": {kind: [] for kind in STATE_CROSS_AREAS},
+            }
         months.append({"month": month, "satellites": satellites})
     for (month, sensor, kind, ids), count in sorted(counts.items()):
-        if kind != "total":
+        if kind.startswith("by_state:"):
+            months[month - 1]["satellites"][sensor]["by_state"][kind.removeprefix("by_state:")].append(
+                [[list(ids[0]), list(ids[1])], count]
+            )
+        elif kind != "total":
             months[month - 1]["satellites"][sensor][kind].append([list(ids), count])
     return {
         "year": end.year,
@@ -161,18 +173,29 @@ def window_counts(features, end):
             counts[(label, sensor, "total", ())] += 1
             for kind in AREAS:
                 counts[(label, sensor, kind, tuple(properties["areas"][kind]))] += 1
+            states = tuple(properties["areas"]["estados"])
+            for kind in STATE_CROSS_AREAS:
+                counts[(label, sensor, f"by_state:{kind}", (states, tuple(properties["areas"][kind])))] += 1
     bands = []
     products = {}
     for label in (*WINDOWS, "atual", "anterior"):
         satellites = {
-            sensor: {"total": counts[(label, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+            sensor: {
+                "total": counts[(label, sensor, "total", ())],
+                **{kind: [] for kind in AREAS},
+                "by_state": {kind: [] for kind in STATE_CROSS_AREAS},
+            }
             for sensor in SENSORS
         }
         products[label] = satellites
         if label in WINDOWS:
             bands.append({"window": label, "satellites": satellites})
     for (label, sensor, kind, ids), count in sorted(counts.items()):
-        if kind != "total":
+        if kind.startswith("by_state:"):
+            products[label][sensor]["by_state"][kind.removeprefix("by_state:")].append(
+                [[list(ids[0]), list(ids[1])], count]
+            )
+        elif kind != "total":
             products[label][sensor][kind].append([list(ids), count])
     return {
         "end_utc_inclusive": end.isoformat().replace("+00:00", "Z"),
@@ -197,20 +220,36 @@ def daily_counts(features, end):
             counts[(day, sensor, "total", ())] += 1
             for kind in AREAS:
                 counts[(day, sensor, kind, tuple(properties["areas"][kind]))] += 1
+            states = tuple(properties["areas"]["estados"])
+            for kind in STATE_CROSS_AREAS:
+                counts[(day, sensor, f"by_state:{kind}", (states, tuple(properties["areas"][kind])))] += 1
     days = []
     for offset in range(60):
         day = first + timedelta(days=offset)
         satellites = {
-            sensor: {"total": counts[(day, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+            sensor: {
+                "total": counts[(day, sensor, "total", ())],
+                **{kind: [] for kind in AREAS},
+                "by_state": {kind: [] for kind in STATE_CROSS_AREAS},
+            }
             for sensor in SENSORS
         }
         days.append({"date": day.isoformat(), "satellites": satellites})
     current_satellites = {
-        sensor: {"total": counts[(current, sensor, "total", ())], **{kind: [] for kind in AREAS}}
+        sensor: {
+            "total": counts[(current, sensor, "total", ())],
+            **{kind: [] for kind in AREAS},
+            "by_state": {kind: [] for kind in STATE_CROSS_AREAS},
+        }
         for sensor in SENSORS
     }
     for (day, sensor, kind, ids), count in sorted(counts.items()):
-        if kind != "total":
+        if kind.startswith("by_state:"):
+            target = current_satellites if day == current else days[(day - first).days]["satellites"]
+            target[sensor]["by_state"][kind.removeprefix("by_state:")].append(
+                [[list(ids[0]), list(ids[1])], count]
+            )
+        elif kind != "total":
             target = current_satellites if day == current else days[(day - first).days]["satellites"]
             target[sensor][kind].append([list(ids), count])
     return {
@@ -316,6 +355,19 @@ def load_areas(path):
             if kind == "ucs" and pd.notna(row["esfera"]):
                 item["esfera"] = str(row["esfera"])
             catalog[kind].append(item)
+    state_layer = layers["estados"][["area_id", "geometry"]].rename(columns={"area_id": "state_id"})
+    for kind in ("ucs", "tis"):
+        joined = gpd.sjoin(
+            layers[kind][["area_id", "geometry"]],
+            state_layer,
+            how="left",
+            predicate="intersects",
+        )
+        memberships = joined.groupby("area_id")["state_id"].agg(
+            lambda values: sorted(set(values.dropna().astype(str)))
+        ).to_dict()
+        for item in catalog[kind]:
+            item["estados"] = memberships.get(item["id"], [])
     return boundary, layers, catalog
 
 
