@@ -29,19 +29,150 @@ O texto secundário usa `#9CA9B9`, e o token de texto discreto foi clareado para
 
 ## Marca
 
-Os originais disponíveis são PNGs transparentes, não WebPs:
-`assets/img/polo-texto.png` e `assets/img/polo-simbolo.png`, copiados do plugin.
-O cabeçalho usa `assets/img/polo-amazonia-texto-dark.png`. O símbolo original é
-o favicon. Não distorcer nem recortar as marcas; preservar os originais.
+O cabeçalho usa `assets/img/polo-amazonia-logo.png` e o favicon usa
+`assets/img/polo-amazonia-icon.png`. São versões reduzidas dos PNGs transparentes
+fornecidos. Não distorcer nem recortar as marcas; preservar
+os originais.
 
 ## Componentes existentes
 
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- No computador, o botão circular vermelho abre o gerenciador à esquerda e
+  volta à superfície neutra quando aberto. Ele também permite arrastar ou usar
+  as setas para ajustar a largura; o mapa ocupa o espaço restante e preserva
+  seu centro. No celular, um
+  deslize horizontal em qualquer sentido alterna os painéis lado a lado; as
+  setas do teclado também permitem alternar. O convite permanece no lugar
+  durante o deslize e seus textos acompanham o painel ativo; ele rola
+  normalmente na vertical.
+  O mapa e a rolagem vertical mantêm suas interações.
+- O gerenciador apresenta a base cartográfica e permite adicionar limites
+  territoriais publicados, ajustar a opacidade na própria barra e ordenar as
+  camadas de referência por arraste vertical ou teclado. Seus controles vermelhos
+  usam a mesma cor dos controles selecionados no painel territorial.
+  O mínimo da barra fica entre o ícone da legenda e o marcador de visibilidade:
+  0% desliga a camada e aumentar a opacidade volta a ligá-la. Ao religar pelo botão, restaura-se a
+  última opacidade anterior ao zero. A aba vermelha do X permanece visível
+  independentemente da opacidade. Legendas compostas usam um ícone de quadrados
+  sobrepostos e exibem as sublegendas numa caixa abaixo da barra; marcadores
+  preenchidos indicam itens ligados e contornos indicam itens desligados.
+  Legendas simples usam a cor correspondente. Tocar ou acionar por teclado o
+  ícone da legenda abre a descrição da respectiva camada abaixo da barra; a
+  descrição não altera a visibilidade ou a opacidade. As sublegendas das
+  unidades de conservação ligam e desligam cada esfera apenas no mapa de
+  referência; a base cartográfica permanece fixa. A camada fixa Inteligência territorial
+  controla a visibilidade e a opacidade da análise selecionada nas abas, preservando
+  essas escolhas ao trocar de análise. Os limites de navegação, recortes e estatísticas
+  não são alterados. O catálogo organiza as camadas em seções expansíveis de
+  vetoriais, imagens NRT e imagens de satélite. A busca abre as seções correspondentes
+  e, ao ser limpa, restaura os estados anteriores. O catálogo permanece aberto até
+  ser fechado; no celular, flutua sobre o próprio gerenciador.
+- A camada Sentinel-2 de cor natural mostra a cena mais recente de cada
+  quadrícula encontrada nos últimos 90 dias com até 20% de nuvens na cena,
+  independentemente do player. O filtro usa o percentual da cena inteira, não
+  garante céu limpo no centro e pode deixar lacunas; cenas sem percentual válido
+  não são exibidas. Não é uma imagem simultânea de toda a área.
+  A descrição informa a data e hora da imagem efetivamente desenhada no centro
+  do mapa, no fuso selecionado, ou indica quando ela não pode ser identificada.
+  Sua exibição usa leitura parcial dos COGs públicos do Earth Search e é limitada
+  à escala 1:1.500.000 ou mais próxima, estimada com pixels CSS de 96 dpi.
+  Fora desse limite, o mapa exibe um aviso. Resultados incompletos e falhas
+  também são informados. A consulta é limitada a 20 páginas de 100 registros e
+  80 quadrículas por visualização; a atualização ocorre ao mover o mapa e a cada
+  30 minutos.
+- As três imagens GOES-East do NASA GIBS compartilham a mesma linha do tempo:
+  um único player aparece abaixo de “Adicionar camada” enquanto houver pelo menos
+  uma camada temporal. As barras mostram um indicador de estado e não repetem o
+  player, com repetição ligada inicialmente. Durante a reprodução, se o
+  gerenciador estiver oculto, o horário do quadro aparece no canto superior
+  direito do mapa; usa o fuso selecionado no cabeçalho. As explicações dos indicadores ficam na descrição de cada camada;
+  o carregamento não acrescenta mensagens transitórias que mudem a altura do
+  player, mas erros continuam visíveis. O intervalo em minutos é selecionado em múltiplos de 10; horas e dias
+  aceitam valores de 1 a 60. A velocidade varia de 1x a 7x, limitada pelo tempo
+  de carregamento dos quadros. As horas usam o fuso do cabeçalho e o timestamp da requisição é UTC.
+  A janela inicial cobre três horas até o último quadro publicado antes da
+  margem de 20 minutos; atrasos e lacunas reais podem ser maiores. A disponibilidade
+  é atualizada automaticamente a cada cinco minutos, sem modificar o período
+  selecionado nem interromper a reprodução. O indicador verde indica imagem em
+  sincronia com o player, não transmissão sem atraso.
+  Durante a troca, o triângulo cinza indica que o próximo quadro está sendo carregado.
+  Um triângulo laranja indica quadro ausente; vermelho indica ausência
+  de imagem no período ou falha. Não se desenha quadro antigo nessas situações.
+  O carregamento usa buffers sobrepostos e desativa apenas nos tiles GOES o
+  fade individual do Leaflet, evitando piscadas na troca sem alterar outras camadas.
+  Após iniciar a reprodução, os tiles
+  carregados são mantidos apenas em memória, até 128 MiB aproximados e 512 tiles, sem
+  pré-busca nem armazenamento persistente. Ao atingir o limite, os próximos
+  tiles são carregados normalmente; o buffer é descartado ao mudar o mapa,
+  período, intervalo ou conjunto de camadas, ou ao remover o player.
+  As cópias usam canvas, pois o Leaflet descarta as imagens ao remover cada camada.
+  Raster GOES fica abaixo dos limites e
+  focos, independentemente da ordenação das barras. Novos produtos temporais
+  devem integrar-se à linha do tempo compartilhada, não criar players independentes.
 - Identificação no mapa: nome do território e descrição da análise; municípios
   individuais incluem a sigla do estado, sem alterar a navegação territorial.
   No celular, a descrição aparece abaixo da navegação territorial, sem cartão no mapa.
+- O cabeçalho mostra o horário atual no computador e o seletor de fuso em
+  ambos os layouts, iniciado no fuso do navegador. A seleção converte os
+  horários e limites exibidos sem alterar
+  filtros ou agregações: dias e meses UTC continuam sendo períodos UTC, e
+  janelas da anomalia de focos continuam definidas em Manaus. O gráfico diário
+  identifica os limites dos intervalos convertidos, incluindo o dia parcial.
 - Análises: o botão de seleção identifica a análise; não repetir seu título no
   painel. Descrições metodológicas podem ser mantidas.
+- Anomalia térmica: um ponto GOES-19 por agrupamento, métricas e recortes
+  territoriais baseados no ponto representativo. A janela de 72 horas termina
+  na detecção mais recente com FRP válido do arquivo diário do INPE para Brasil
+  e bioma Amazônia; sua idade é exibida quando os dados estão atrasados. O total conta
+  agrupamentos detectados, não focos, e inclui ativos e sem detecção na hora
+  mais recente. Os ativos têm registro na mesma hora UTC da última detecção
+  global; no mapa, as inativas perdem opacidade linearmente conforme a idade
+  da última detecção do grupo, de 100% na detecção global mais recente a 0%
+  no limite de 72 horas. A ausência de detecção não comprova
+  que o fogo esteja extinto. Dados são provisórios.
+- A introdução térmica e as informações sobre o GOES-19 ficam na caixa
+  expansível “Entenda o dado”; a última detecção permanece visível fora dela.
+- A legenda térmica apresenta símbolos e nota em uma linha, com rolagem horizontal
+  por toque ou teclado quando necessário.
+- A legenda da anomalia de focos também fica no mapa, em uma linha rolável,
+  com escala por hexágono, indicação de base insuficiente e nota sobre áreas sem cor.
+- Estatísticas territoriais térmicas usam os mesmos recortes e navegação dos
+  focos, mas contam agrupamentos pelo ponto da última detecção. Barras separadas
+  mostram ativos e inativos, na escala do maior total da lista. O ranking prioriza
+  ativos, desempata por inativos e depois por nome. Sobreposições podem aparecer
+  em mais de um território, mas contam uma vez no total selecionado.
+- A evolução térmica reconstrói agrupamentos para cada hora UTC nas últimas
+  72 horas e conta os ativos no recorte usando o ponto representativo histórico.
+  Cartões de 12, 24, 48 e 72 horas mostram a variação entre as
+  médias das duas metades, com “Novo” para base zero e final positivo. O gráfico
+  mostra média móvel de quatro horas e tendência linear, que não é previsão;
+  a hora mais recente é
+  parcial. Horas sem registros válidos mostram zero observado, sem garantir
+  cobertura ou ausência de fogo. O eixo usa o fuso selecionado.
+- Ao selecionar um agrupamento, as estatísticas territoriais e a evolução
+  agregada dão lugar à evolução da anomalia; fechar o popup ou usar o botão
+  de retorno as restaura. No eixo, as datas ficam à esquerda do primeiro e à
+  direita do último horário, na mesma altura, no fuso selecionado, inclusive
+  ao redimensionar o gráfico.
+  Essa evolução usa 12 intervalos UTC de 10 minutos
+  até a última detecção do próprio grupo. Cada FRP médio é normalizado pelo
+  maior FRP médio dos intervalos exibidos. A média móvel usa até quatro
+  intervalos consecutivos com FRP válido, somente na sequência que termina
+  na última coleta. Começa com os valores disponíveis e não é exibida se a
+  sequência tiver menos de dois intervalos. Lacunas não são zero. A variação
+  compara a primeira e a última média dessa sequência, sendo indisponível
+  quando não há linha ou a primeira média é zero. A união de buffers ao longo de 72 horas
+  pode conectar focos distantes por caminhos sucessivos.
+- A atualização térmica é programada a cada 10 minutos em
+  `.github/workflows/anomalia-termica.yml`. Ela reutiliza o artefato Pages da
+  última execução bem-sucedida de `.github/workflows/anomalia-diaria.yml` para
+  o mesmo commit e substitui apenas o produto térmico. Após publicar uma nova
+  versão do código, execute primeiro o workflow diário; sem seu artefato
+  disponível, a atualização térmica falha explicitamente. Agendamentos do
+  GitHub podem sofrer atrasos e o arquivo diário do INPE pode não conter as
+  detecções mais recentes do feed de 10 minutos, que não possui FRP e não é
+  utilizado neste produto. A aba consulta o produto a cada 10 minutos enquanto
+  estiver selecionada.
 - Seletor de período: fundo elevado, seleção vermelha, `aria-pressed` e foco
   visível; o estado selecionado não depende apenas da cor.
 - Métricas: cartões em superfície, valores em tipografia de destaque e

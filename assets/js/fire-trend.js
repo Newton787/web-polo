@@ -1,3 +1,5 @@
+import { formatDateTime, getTimeZone } from "./time-zone.js";
+
 const integer = new Intl.NumberFormat("pt-BR");
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const windows = [1, 3, 7, 15, 30];
@@ -55,7 +57,10 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
   let selecionada = 7;
   let chart;
   let dados = { days: [], currentDay: null, rolling: null };
-  const dataCurta = (date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+  const startOfDay = (day) => Date.parse(`${day.date}T00:00:00Z`);
+  const endOfDay = (day) => day.partial ? Date.parse(dados.end) : startOfDay(day) + 86400000;
+  const shortTime = (time) => formatDateTime(time, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const interval = (day) => `${formatDateTime(startOfDay(day))} – ${formatDateTime(endOfDay(day))}${day.partial ? " (parcial, fim inclusivo)" : " (fim exclusivo)"}`;
 
   function atualizar() {
     const valores = dados.days.map((day) => day.value);
@@ -92,13 +97,13 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
 
     if (selecionada === 1) {
       status.textContent = dados.rolling
-        ? `Últimas 24h (${integer.format(dados.rolling.atual)} focos) vs. 24h anteriores · gráfico inclui dia corrente parcial · UTC`
+        ? `Últimas 24h (${integer.format(dados.rolling.atual)} focos) vs. 24h anteriores · gráfico inclui dia corrente parcial`
         : "Comparação de 24 horas indisponível.";
     } else if (exibidos.length) {
       const media = serie[serie.length - 1];
       const detalhe = media == null ? "histórico insuficiente" : `${decimal.format(media)}/dia`;
       const cobertura = dados.currentDay ? " · inclui dia corrente parcial" : "";
-      status.textContent = `${dataCurta(exibidos[0].date)}–${dataCurta(exibidos[exibidos.length - 1].date)} · média móvel de ${selecionada}d (${detalhe})${cobertura} · UTC`;
+      status.textContent = `${shortTime(startOfDay(exibidos[0]))}–${shortTime(endOfDay(exibidos[exibidos.length - 1]))} · média móvel de ${selecionada}d (${detalhe})${cobertura} · ${getTimeZone()}`;
     } else {
       status.textContent = "Série diária indisponível.";
     }
@@ -112,7 +117,7 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
     if (!exibidos.length) return;
     const table = document.createElement("table");
     const header = table.createTHead().insertRow();
-    for (const label of ["Data UTC", "Focos", `Média (${linhaDias} dias)`]) {
+    for (const label of [`Intervalo (${getTimeZone()})`, "Focos", `Média (${linhaDias} dias)`]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -121,13 +126,13 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
     const body = table.createTBody();
     for (const day of exibidos) {
       const row = body.insertRow();
-      for (const text of [`${day.date}${day.partial ? " (parcial)" : ""}`, integer.format(day.value), day.mean == null ? "—" : decimal.format(day.mean)]) {
+      for (const text of [interval(day), integer.format(day.value), day.mean == null ? "—" : decimal.format(day.mean)]) {
         row.insertCell().textContent = text;
       }
     }
     valuesContainer.append(table);
     const resumoParcial = dados.currentDay ? "; último dia parcial incluído na média móvel" : "";
-    canvas.setAttribute("aria-label", `Focos diários e média móvel de ${linhaDias} dias, de ${dataCurta(exibidos[0].date)} a ${dataCurta(exibidos[exibidos.length - 1].date)} em UTC${resumoParcial}.`);
+    canvas.setAttribute("aria-label", `Focos diários e média móvel de ${linhaDias} dias, de ${shortTime(startOfDay(exibidos[0]))} a ${shortTime(endOfDay(exibidos[exibidos.length - 1]))} em ${getTimeZone()}${resumoParcial}.`);
     if (typeof Chart === "undefined") {
       chartError.textContent = "Gráfico indisponível: não foi possível carregar a biblioteca. Consulte os valores diários.";
       chartError.hidden = false;
@@ -170,7 +175,7 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
       type: "bar",
       plugins: [crosshair],
       data: {
-        labels: exibidos.map((day) => dataCurta(day.date)),
+        labels: exibidos.map((day) => formatDateTime(startOfDay(day), { day: "2-digit", month: "2-digit" })),
         datasets: [{
           type: "line", label: `Média móvel (${linhaDias}d)`,
           data: exibidos.map((day) => day.mean), borderColor: "#fbbf24",
@@ -207,6 +212,7 @@ export function initEvolucaoFocos({ canvas, buttons, status, chartError, legendM
             backgroundColor: "rgba(15,19,23,.92)", borderColor: "rgba(255,255,255,.1)",
             borderWidth: 1, titleColor: "#f0f3f6", bodyColor: "#f0f3f6",
             callbacks: {
+              title: (items) => `${interval(exibidos[items[0].dataIndex])} · ${getTimeZone()}`,
               label: (context) => {
                 const parcial = context.dataset.type === "bar" && exibidos[context.dataIndex].partial;
                 return `${context.dataset.label}${parcial ? " (parcial)" : ""}: ${decimal.format(context.parsed.y)}`;

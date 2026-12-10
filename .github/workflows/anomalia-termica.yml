@@ -1,0 +1,62 @@
+name: Atualizar anomalia térmica
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/10 * * * *"
+
+permissions:
+  actions: read
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: polo-pages-publication
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependências
+        run: python -m pip install -r requirements.txt
+      - name: Restaurar última publicação completa desta versão
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list --workflow anomalia-diaria.yml --branch "$GITHUB_REF_NAME" --status success --limit 50 --json databaseId,headSha --jq ".[] | select(.headSha == \"$GITHUB_SHA\") | .databaseId" | head -n 1)"
+          if [[ -z "$run_id" ]]; then
+            echo "Não há publicação completa bem-sucedida para esta versão. Execute primeiro o workflow Atualizar anomalia diária." >&2
+            exit 1
+          fi
+          mkdir -p data/cache/site-artifact _site
+          gh run download "$run_id" --name github-pages --dir data/cache/site-artifact
+          tar -xf data/cache/site-artifact/artifact.tar -C _site
+          test -s _site/index.html
+          test -d _site/data/live
+      - name: Restaurar limites territoriais
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download polo-territorios-v1 --pattern territorios_operacionais.gpkg.gz --dir data/cache
+          gzip -dc data/cache/territorios_operacionais.gpkg.gz > data/cache/territorios_operacionais.gpkg
+          python -c "import sqlite3; c=sqlite3.connect('data/cache/territorios_operacionais.gpkg'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
+      - name: Processar anomalia térmica
+        run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir _site/data/live
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

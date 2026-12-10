@@ -6,40 +6,79 @@
   <meta name="theme-color" content="#161B22">
   <meta name="description" content="Monitoramento de focos de calor na Amazônia Legal.">
   <title>POLO Amazônia</title>
-  <link rel="icon" href="./assets/img/polo-simbolo.png" type="image/png">
+  <link rel="icon" href="./assets/img/polo-amazonia-icon.png?v=2" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=52">
+  <link rel="stylesheet" href="./assets/css/style.css?v=100">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=41"></script>
+  <script type="module" src="./assets/js/map.js?v=100"></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="./" aria-label="POLO Amazônia, início">
-      <img class="brand-logo" src="./assets/img/polo-amazonia-texto-dark.png" alt="POLO Amazônia" width="1954" height="927">
+      <img class="brand-logo" src="./assets/img/polo-amazonia-logo.png" alt="POLO Amazônia" width="384" height="182">
     </a>
     <div class="territory-context">
       <nav id="territory-breadcrumb" class="territory-breadcrumb" aria-label="Navegação territorial"></nav>
       <span id="mobile-map-description" class="mobile-map-description">Focos de calor · limites simplificados</span>
     </div>
     <section id="territory-menu" class="territory-menu" aria-label="Selecionar território" hidden></section>
-    <span class="version">VERSÃO INICIAL</span>
+    <div class="version">
+      <time id="reference-clock" aria-label="Horário atual no fuso selecionado"></time>
+      <select id="time-zone" aria-label="Fuso horário de exibição"></select>
+    </div>
   </header>
 
   <main class="workspace">
     <section class="map-area" aria-label="Mapa de monitoramento">
       <div id="map" aria-label="Mapa interativo da Amazônia Legal"></div>
+      <div id="goes-map-clock" class="goes-map-clock" aria-label="Horário do quadro temporal" hidden></div>
+      <div class="layers-drawer" id="layers-drawer">
+        <aside id="layers-panel" class="layers-panel" aria-label="Gerenciador de camadas" aria-hidden="true" inert>
+          <div class="sidebar-body layers-body">
+            <div class="eyebrow"><span class="eyebrow-line"></span> CAMADAS ATIVAS</div>
+            <button type="button" class="layers-add" id="layers-add" aria-controls="layers-catalog" aria-expanded="false" disabled>＋ Adicionar camada</button>
+            <p class="layers-help">Os limites não alteram recortes ou estatísticas. Imagens ficam abaixo dos limites e das análises.</p>
+            <p id="layers-reorder-help" class="layers-visually-hidden">Para reordenar, arraste a barra na vertical ou use as setas para cima e para baixo neste botão.</p>
+            <div id="layers-list" class="layers-list"></div>
+            <p id="layers-status" class="layers-status" role="status" aria-live="polite">Inicializando gerenciador de camadas…</p>
+          </div>
+          <section id="layers-catalog" class="layers-catalog" aria-labelledby="layers-catalog-title" hidden>
+            <div class="layers-catalog-header">
+              <h2 id="layers-catalog-title">Catálogo de camadas</h2>
+              <button type="button" id="layers-catalog-close" class="layers-icon-button" aria-label="Fechar catálogo">×</button>
+            </div>
+            <div class="layers-catalog-content">
+              <label class="layers-search-label" for="layers-search">Buscar camada</label>
+              <input id="layers-search" class="layers-search" type="search" placeholder="Buscar camada…">
+              <p id="layers-catalog-status" class="layers-status" aria-hidden="true"></p>
+              <div id="layers-catalog-items"></div>
+              <p id="layers-search-empty" class="layers-help" hidden>Nenhuma camada encontrada.</p>
+            </div>
+          </section>
+        </aside>
+        <button type="button" id="layers-toggle" class="layers-toggle" aria-controls="layers-panel" aria-expanded="false" aria-label="Abrir gerenciador de camadas" title="Clique para abrir ou fechar; arraste ou use as setas para ajustar a largura.">
+          <svg class="layers-open-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 3 9 5-9 5-9-5 9-5Z"></path>
+            <path d="m3 12 9 5 9-5M3 16l9 5 9-5"></path>
+          </svg>
+          <svg class="layers-close-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 4v16M17 7l-5 5 5 5"></path>
+          </svg>
+        </button>
+      </div>
       <div class="map-heading"><strong id="map-place">Amazônia Legal</strong><span id="map-description">Focos de calor · limites simplificados</span></div>
       <div class="map-overlays">
         <div class="map-alerts">
           <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
           <div id="navigation-error" class="tile-status navigation-error" role="alert" hidden></div>
           <div id="map-hint" class="map-hint" role="status" hidden></div>
+          <div id="sentinel-map-status" class="map-hint" role="status" hidden></div>
         </div>
         <section id="fire-map-legend" class="fire-map-legend" aria-labelledby="fire-legend-heading">
           <h2 id="fire-legend-heading"><span>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</span><span class="legend-scroll-hint" aria-hidden="true">Deslize →</span></h2>
@@ -50,43 +89,135 @@
             <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
           </ul>
         </section>
-        <section id="anomaly-map-legend" class="anomaly-map-legend" aria-labelledby="anomaly-map-legend-heading" hidden>
-          <div class="section-title"><h2 id="anomaly-map-legend-heading">DESVIO DA MÉDIA</h2><span>POR HEXÁGONO</span></div>
-          <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
+        <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda de desvio da média por hexágono. Deslize ou use as setas para visualizar toda a legenda." hidden>
+          <h2>DESVIO DA MÉDIA · POR HEXÁGONO</h2>
+          <div class="anomaly-legend-scale">
+            <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
+          </div>
           <div class="legend-extra"><span class="purple-swatch"></span> Sem média histórica ou sem base para cálculo percentual</div>
+          <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Hexágonos sem focos atuais e sem focos na média não são desenhados. A ausência de cor fora da área não indica ausência de fogo.</span>
+        </section>
+        <section id="thermal-map-legend" class="fire-map-legend map-legend-inline thermal-map-legend" tabindex="0" aria-label="Legenda de anomalia térmica. Deslize ou use as setas para visualizar toda a legenda." hidden>
+          <h2>ANOMALIA TÉRMICA · GOES-19</h2>
+          <span><i class="thermal-active"></i> Ativa na hora mais recente</span>
+          <span><i class="thermal-inactive"></i> Sem detecção na hora mais recente · mais transparente conforme a idade</span>
+          <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Indica áreas com temperatura de superfície elevada, NÃO focos de calor/queimadas individuais.</span>
         </section>
       </div>
     </section>
 
     <aside class="sidebar" aria-label="Controles e informações">
-      <div class="sidebar-body">
+      <div class="polo-scroll-invite">
+        <a href="#painel-territorial" class="polo-scroll-trigger" aria-label="Acessar filtros, recortes territoriais e gráficos">
+          <div class="polo-label-viewport" aria-hidden="true">
+            <div class="polo-label-track" id="polo-label-track">
+              <div class="polo-label-copy">
+                <div class="polo-scroll-title">Gerenciador de camadas</div>
+                <div class="polo-scroll-description">Imagens de satélite · Dados orbitais · Camadas</div>
+              </div>
+              <div class="polo-label-copy">
+                <div class="polo-scroll-title">Explore o território</div>
+                <div class="polo-scroll-description">Filtros · Recortes territoriais · Gráficos</div>
+              </div>
+            </div>
+          </div>
+          <div class="polo-scroll-animation">
+            <svg width="30" height="32" viewBox="0 0 30 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <g stroke="#e65250" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                <path d="M7 7 L15 15 L23 7">
+                  <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" repeatCount="indefinite" />
+                </path>
+                <path d="M7 16 L15 24 L23 16">
+                  <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" begin="0.4s" repeatCount="indefinite" />
+                </path>
+                <animateTransform attributeName="transform" type="translate" values="0 0;0 4;0 0" dur="1.8s" repeatCount="indefinite" />
+              </g>
+            </svg>
+          </div>
+        </a>
+        <div class="polo-scroll-divider"></div>
+      </div>
+      <div class="sidebar-panel-viewport" id="sidebar-panel-viewport">
+      <div class="sidebar-panel-track" id="sidebar-panel-track">
+      <div class="sidebar-body" id="territorial-panel">
         <div class="sidebar-intro">
           <div class="eyebrow"><span class="eyebrow-line"></span> INTELIGÊNCIA TERRITORIAL</div>
-          <div class="polo-scroll-invite">
-            <a href="#painel-territorial" class="polo-scroll-trigger" aria-label="Acessar filtros, recortes territoriais e gráficos">
-              <div class="polo-scroll-title">Explore o território</div>
-              <div class="polo-scroll-description">Filtros · Recortes territoriais · Gráficos</div>
-              <div class="polo-scroll-animation">
-                <svg width="30" height="32" viewBox="0 0 30 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                  <g stroke="#e65250" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
-                    <path d="M7 7 L15 15 L23 7">
-                      <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" repeatCount="indefinite" />
-                    </path>
-                    <path d="M7 16 L15 24 L23 16">
-                      <animate attributeName="opacity" values="0.25;1;0.25" dur="1.8s" begin="0.4s" repeatCount="indefinite" />
-                    </path>
-                    <animateTransform attributeName="transform" type="translate" values="0 0;0 4;0 0" dur="1.8s" repeatCount="indefinite" />
-                  </g>
-                </svg>
-              </div>
-            </a>
-            <div class="polo-scroll-divider"></div>
-          </div>
         </div>
         <div id="painel-territorial" class="periods view-modes" role="group" aria-label="Selecionar análise">
           <button type="button" id="mode-fires" class="active" aria-pressed="true">Focos de calor</button>
           <button type="button" id="mode-anomaly" aria-pressed="false">Anomalia Focos de calor</button>
+          <button type="button" id="mode-thermal" aria-pressed="false">Anomalia&nbsp;térmica<br>GOES-19</button>
+        </div>
+        <div id="thermal-panel" hidden>
+          <details class="thermal-data-info">
+            <summary>ENTENDA O DADO (ANOMALIA TÉRMICA GOES-19)</summary>
+            <p class="intro">Áreas de anomalia térmica no bioma Amazônia — distintas de focos de calor individuais — registradas nas últimas 72 horas a partir da detecção GOES-19 mais recente. O satélite geoestacionário realiza observação contínua da região, sujeita à disponibilidade de dados do INPE.</p>
+            <details class="fire-info thermal-satellite-info">
+              <summary>info GOES-19</summary>
+              <p>O GOES-19 é o satélite GOES East da NOAA, em órbita sobre o Equador, a cerca de 35.786 km de altitude e 75,2° de longitude oeste. Ele gira em torno da Terra no mesmo ritmo da rotação terrestre e, por isso, parece permanecer sobre o mesmo ponto do planeta.</p>
+              <p>Essa posição permite observar repetidamente o mesmo hemisfério: seu sensor ABI pode registrar o disco terrestre a cada 10 minutos. Já satélites de órbita polar passam por diferentes regiões e retornam em horários específicos; alguns sensores oferecem maior detalhe espacial, mas não observação contínua do mesmo local.</p>
+              <p>A frequência das imagens não garante novas detecções ou atualizações do INPE a cada 10 minutos. Nuvens e outras limitações também podem dificultar a identificação de anomalias.</p>
+              <p>Fontes: <a href="https://www.nesdis.noaa.gov/news/noaas-goes-19-now-operational-goes-east-providing-critical-new-data-forecasters" target="_blank" rel="noopener noreferrer">NOAA GOES-19</a> e <a href="https://www.nesdis.noaa.gov/our-satellites/currently-flying/goes-east-west/advanced-baseline-imager-abi" target="_blank" rel="noopener noreferrer">NOAA ABI</a>.</p>
+            </details>
+          </details>
+          <div class="period-summary"><span>ÚLTIMA DETECÇÃO</span><strong id="thermal-updated">—</strong></div>
+          <section class="control-section" aria-labelledby="thermal-heading">
+            <div class="section-title"><h2 id="thermal-heading">ANOMALIAS NA SELEÇÃO</h2><span>GOES-19</span></div>
+            <div class="territory-metrics thermal-metrics">
+              <div class="territory-metric"><span>ANOMALIAS ATIVAS</span><strong id="thermal-total">—</strong></div>
+              <div class="territory-metric"><span>ANOMALIAS DETECTADAS</span><strong id="thermal-grouped">—</strong></div>
+            </div>
+            <p id="thermal-status" class="status-message" role="status" aria-live="polite">Carregando anomalias térmicas…</p>
+            <details class="fire-info">
+              <summary>info</summary>
+              <p>Fonte: arquivos diários INPE BDQueimadas, consultados a cada 10 minutos. Filtros: Brasil, bioma Amazônia, GOES-19 e FRP válido. O INPE pode disponibilizar detecções com atraso; o intervalo termina na última disponível.</p>
+              <p>Buffers de 3,5 km sobrepostos formam agrupamentos. Cada ponto representa a última detecção de um agrupamento nas 72 horas. A contagem de anomalias detectadas inclui ativas e sem detecção na hora mais recente; são consideradas ativas as com registro na mesma hora UTC da última detecção global.</p>
+              <p>O recorte considera a posição do ponto, não a área completa do agrupamento. A ausência de detecção não comprova que o fogo esteja extinto.</p>
+            </details>
+          </section>
+          <section class="control-section" id="thermal-count-section" aria-labelledby="thermal-count-heading">
+            <div class="section-title"><h2 id="thermal-count-heading">EVOLUÇÃO DAS ANOMALIAS</h2><span>72 HORAS</span></div>
+            <div class="trend-periods thermal-count-periods" role="group" aria-label="Período da evolução das anomalias">
+              <button type="button" data-thermal-count-hours="12" aria-pressed="false"><span>12h</span><span class="trend-change">—</span></button>
+              <button type="button" class="active" data-thermal-count-hours="24" aria-pressed="true"><span>24h</span><span class="trend-change">—</span></button>
+              <button type="button" data-thermal-count-hours="48" aria-pressed="false"><span>48h</span><span class="trend-change">—</span></button>
+              <button type="button" data-thermal-count-hours="72" aria-pressed="false"><span>72h</span><span class="trend-change">—</span></button>
+            </div>
+            <p id="thermal-count-status" class="status-message" role="status" aria-live="polite">Carregando evolução das anomalias…</p>
+            <div id="thermal-count-content" hidden>
+              <div class="trend-legend"><span><i class="trend-daily"></i>Anomalias ativas</span><span><i class="trend-mean"></i>Média móvel (4h)</span><span><i class="trend-linear"></i>Tendência linear</span></div>
+              <div class="trend-visual"><canvas id="thermal-count-chart" class="trend-chart" role="img"></canvas></div>
+              <p id="thermal-count-chart-error" class="status-message error" role="status" hidden></p>
+              <details class="trend-details"><summary>Ver valores por hora</summary><div id="thermal-count-values"></div></details>
+            </div>
+            <details class="fire-info">
+              <summary>info</summary>
+              <p>Para cada hora UTC, os agrupamentos são reconstruídos usando os 72h anteriores à última detecção global disponível naquela hora. Uma anomalia é ativa se houve detecção no agrupamento nessa mesma hora. O recorte usa a posição da última detecção de cada agrupamento naquele momento.</p>
+              <p>Os cartões mostram a variação entre as médias de anomalias ativas por hora da segunda e da primeira metade do período. Se a média inicial for zero e a final maior que zero, a variação percentual é indefinida e aparece como “Novo”. A média móvel usa quatro horas. A tendência linear resume a direção geral no período, não é uma previsão e pode assumir valores negativos, que não são contagens.</p>
+              <p>A última hora é parcial, termina na detecção global mais recente e pode reduzir a média da segunda metade. Zero indica ausência de registros GOES-19 com FRP válido, não ausência de fogo. A cobertura não é garantida e o INPE pode disponibilizar dados com atraso; os resultados podem mudar quando chegarem registros atrasados.</p>
+            </details>
+          </section>
+          <section class="control-section" id="thermal-trend-section" aria-labelledby="thermal-trend-heading" hidden>
+            <div class="section-title"><h2 id="thermal-trend-heading">EVOLUÇÃO DA ANOMALIA</h2><span>12 COLETAS</span></div>
+            <button type="button" id="thermal-trend-back" class="thermal-trend-back">‹ Voltar às estatísticas territoriais</button>
+            <p id="thermal-trend-status" class="status-message" role="status" aria-live="polite">Selecione uma anomalia no mapa para ver sua evolução.</p>
+            <div id="thermal-trend-content" hidden>
+              <div class="trend-legend"><span><i class="trend-daily"></i>FRP médio por coleta normalizado</span><span><i class="trend-mean"></i>Média móvel (40 min)</span></div>
+              <div class="trend-visual">
+                <canvas id="thermal-trend-chart" class="trend-chart" role="img"></canvas>
+                <div class="thermal-trend-dates" aria-hidden="true"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div>
+              </div>
+              <p id="thermal-chart-error" class="status-message error" role="status" hidden></p>
+              <details class="trend-details"><summary>Ver valores por coleta</summary><div id="thermal-trend-values"></div></details>
+              <p class="subtle">Intervalos sem FRP válido são lacunas, não zero. A última coleta termina na detecção do ponto.</p>
+            </div>
+            <details class="fire-info">
+              <summary aria-label="Informações sobre evolução da anomalia">info</summary>
+              <p>O gráfico usa 12 intervalos UTC de 10 minutos até a última detecção do agrupamento. Cada barra mostra o FRP médio dos focos naquele intervalo, normalizado pelo maior valor médio das 12 coletas. A média móvel utiliza até quatro coletas consecutivas com FRP válido, apenas na sequência que termina na coleta mais recente. No início da sequência usa as coletas disponíveis; com menos de duas não há linha. A variação compara a primeira e a última média dessa sequência; se a primeira for zero, é indisponível.</p>
+              <p>Valores de FRP ausentes ou negativos são ignorados; ausência de detecção não comprova ausência de fogo. Os agrupamentos podem unir focos distantes por conexões sucessivas ao longo das 72 horas.</p>
+            </details>
+          </section>
         </div>
         <div id="fire-panel">
           <section class="satellite-section" aria-label="Filtro de satélite">
@@ -139,24 +270,34 @@
               <p>Fonte: INPE BDQueimadas, com arquivos mensais, diários e registros de 10 minutos conciliados por sensor, horário e coordenadas exatos. Registros podem chegar com atraso ou ser revisados; ausência de focos não comprova ausência de fogo.</p>
             </details>
           </section>
-          <section class="control-section" aria-labelledby="territory-heading">
-            <div class="section-title"><h2 id="territory-heading">ESTATÍSTICAS TERRITORIAIS</h2><span>UM TIPO POR VEZ</span></div>
+          <section id="territory-statistics" class="control-section" aria-labelledby="territory-heading">
+            <div class="section-title"><h2 id="territory-heading" tabindex="-1">ESTATÍSTICAS TERRITORIAIS</h2><span>UM TIPO POR VEZ</span></div>
             <p id="territory-status" class="status-message" role="status" aria-live="polite">Carregando limites…</p>
             <p id="boundary-status" class="status-message" role="status" aria-live="polite" hidden></p>
             <div class="territory-list-header">
               <h3 id="territory-list-title" class="territory-list-title" tabindex="-1">ESTADOS</h3>
               <span id="territory-list-summary" class="territory-list-summary"></span>
             </div>
+            <div id="thermal-territory-legend" class="thermal-territory-legend" hidden>
+              <span><i class="thermal-territory-active"></i>Ativas</span>
+              <span><i class="thermal-territory-inactive"></i>Inativas</span>
+            </div>
             <div id="territory-list" class="territory-list"></div>
-            <details class="fire-info">
+            <details id="fire-territory-info" class="fire-info">
               <summary aria-label="Informações sobre estatísticas territoriais">info</summary>
               <p>As barras são proporcionais ao maior valor da lista; os percentuais usam o total de focos da seleção. Valores positivos muito pequenos aparecem como &lt;0,1%.</p>
               <p>O total conta cada foco uma vez, mesmo em áreas sobrepostas; as contagens individuais podem se sobrepor e seus percentuais somar mais de 100%. Os cálculos usam limites completos, enquanto o mapa mostra limites simplificados.</p>
               <p>Shift + clique em um limite adiciona áreas do mesmo tipo; o menu territorial também permite seleção múltipla. A seta à esquerda da linha retorna ao nível anterior.</p>
             </details>
+            <details id="thermal-territory-info" class="fire-info" hidden>
+              <summary aria-label="Informações sobre estatísticas territoriais de anomalias térmicas">info</summary>
+              <p>O ranking prioriza anomalias ativas; em caso de empate, considera as inativas. As barras são proporcionais ao maior total da lista. O percentual usa o total de anomalias na seleção.</p>
+              <p>Cada agrupamento é contado uma vez pelo ponto da sua última detecção. Em áreas sobrepostas, uma anomalia pode aparecer em mais de um território, mas é contada uma só vez no total da seleção.</p>
+              <p>Shift + clique em um limite adiciona áreas do mesmo tipo; o menu territorial também permite seleção múltipla. A seta à esquerda da linha retorna ao nível anterior.</p>
+            </details>
           </section>
           <section class="control-section" aria-labelledby="trend-heading">
-            <div class="section-title"><h2 id="trend-heading">EVOLUÇÃO DOS FOCOS</h2><span>30 DIAS · UTC</span></div>
+            <div class="section-title"><h2 id="trend-heading">EVOLUÇÃO DOS FOCOS</h2><span>30 DIAS</span></div>
             <div class="trend-periods" role="tablist" aria-label="Período da tendência">
               <button type="button" id="trend-tab-1" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="1"><span>24h</span><span class="trend-change">—</span></button>
               <button type="button" id="trend-tab-3" role="tab" aria-controls="trend-panel" aria-selected="false" tabindex="-1" data-trend-days="3"><span>3 dias</span><span class="trend-change">—</span></button>
@@ -176,7 +317,7 @@
             </div>
             <details class="fire-info">
               <summary aria-label="Informações sobre evolução dos focos">info</summary>
-              <p>As variações comparam períodos consecutivos; entre −15% e +15% indicam estabilidade. As janelas em dias usam dias UTC completos; a comparação de 24h é móvel até a atualização e usa a média de 3 dias como referência no gráfico.</p>
+              <p>As variações comparam períodos consecutivos; entre −15% e +15% indicam estabilidade. As janelas em dias usam dias UTC completos, com limites exibidos no fuso selecionado; a comparação de 24h é móvel até a atualização e usa a média de 3 dias como referência no gráfico. Alterar o fuso muda somente a exibição.</p>
               <p>No gráfico, a barra hachurada representa o dia UTC corrente parcial e entra no cálculo da média móvel; ela não altera as comparações percentuais, que continuam usando dias completos.</p>
               <p>A janela móvel de 24h inclui seu início exato; a janela do mapa o exclui. O gráfico respeita o território e o satélite, independentemente do período selecionado no mapa. Arquivos presentes não comprovam cobertura completa.</p>
             </details>
@@ -186,6 +327,7 @@
               <div class="monthly-heading-group">
                 <h2 id="monthly-heading">DISTRIBUIÇÃO MENSAL</h2>
               </div>
+              <span>MESES UTC</span>
             </div>
             <p id="monthly-status" class="status-message" role="status">Carregando distribuição mensal…</p>
             <div class="monthly-legend">
@@ -198,7 +340,7 @@
             <details class="fire-info">
               <summary aria-label="Informações sobre distribuição mensal">info</summary>
               <p id="monthly-baseline-note"></p>
-              <p>Referência: NPP-375 até 2019 e NOAA-20 desde 2020, das 10h às 22h em Manaus. Apenas anos com registros diários no mês são incluídos, o que não garante cobertura completa; os anos usados podem ser consultados ao passar o mouse sobre o mês ou por leitor de tela.</p>
+              <p>Referência: NPP-375 até 2019 e NOAA-20 desde 2020, na faixa diária definida em Manaus. Apenas anos com registros diários no mês são incluídos, o que não garante cobertura completa; os anos usados podem ser consultados ao passar o mouse sobre o mês ou por leitor de tela.</p>
               <p>A referência difere da contagem do ano corrente, que cobre todas as horas do dia UTC e usa o satélite selecionado. O mês parcial é comparado a meses completos. Ambas as séries respeitam o território, independentemente do período do mapa.</p>
               <p>“Novo” indica focos após uma base zero; zero contra zero é 0%. As cores indicam queda, estabilidade entre −15% e +15% ou aumento.</p>
             </details>
@@ -216,17 +358,10 @@
             <button type="button" data-days="15" aria-pressed="false">15d</button>
             <button type="button" data-days="30" aria-pressed="false">30d</button>
           </div>
-          <div class="period-summary"><span>INTERVALO LOCAL</span><strong id="period-label">Carregando…</strong></div>
+          <div class="period-summary"><span>LIMITES DAS JANELAS DIÁRIAS</span><strong id="period-label">Carregando…</strong></div>
           <p id="load-status" class="status-message" role="status" aria-live="polite">Carregando dados do INPE…</p>
         </section>
 
-        <section class="control-section anomaly-sidebar-legend" aria-labelledby="legend-heading">
-          <div class="section-title"><h2 id="legend-heading">DESVIO DA MÉDIA</h2><span>POR HEXÁGONO</span></div>
-          <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
-          <div class="legend-extra"><span class="purple-swatch"></span> Sem média histórica ou sem base para cálculo percentual</div>
-          <p class="subtle">Hexágonos sem focos atuais e sem focos na média não são desenhados. A ausência de cor fora da área não indica ausência de fogo.</p>
-        </section>
 
         <section class="control-section details" aria-labelledby="detail-heading">
           <div class="section-title"><h2 id="detail-heading">DETALHE DO HEXÁGONO</h2><span>SELEÇÃO NO MAPA</span></div>
@@ -245,10 +380,12 @@
         <section class="method">
           <div class="method-title">SOBRE OS DADOS</div>
           <p><strong id="baseline-label">Referência histórica</strong><br><span id="sensor-label">NPP-375 e NOAA-20</span></p>
-          <p>Anomalia: INPE BDQueimadas · horário de Manaus, 10h–22h. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
+          <p>Anomalia: INPE BDQueimadas · janelas diárias definidas em Manaus. Os limites exibidos abrangem as janelas, não todo o intervalo entre elas. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
           <p>PM2.5 e demais análises ainda não estão disponíveis nesta versão.</p>
         </section>
         </div>
+      </div>
+      </div>
       </div>
       <footer class="sidebar-footer"><span>POLO <b>·</b> PESQUISA E EDUCAÇÃO</span><a href="https://github.com/Newton787/web-polo" target="_blank" rel="noopener noreferrer">CÓDIGO ↗</a></footer>
     </aside>

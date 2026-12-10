@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO GOES player tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <script type="module">
+    import { GOES_LAYERS, GoesTimelineController, snapToGoesGrid, formatGoesTimestamp } from "../assets/js/goes19-player.js?v=12";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=24";
+    import { setTimeZone } from "../assets/js/time-zone.js";
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const wait = async (condition) => {
+      const deadline = Date.now() + 5000;
+      while (!condition()) {
+        if (Date.now() > deadline) throw new Error("Tempo esgotado.");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    const now = snapToGoesGrid(Date.now() - 20 * 60_000);
+    const iso = formatGoesTimestamp;
+    const interval = (first, last) => `<Value>${iso(first)}/${iso(last)}/PT10M</Value>`;
+    const layers = GOES_LAYERS.map((item, index) => {
+      const times = index === 1
+        ? interval(now - 3 * 3_600_000, now - 20 * 60_000) + interval(now, now)
+        : interval(now - 3 * 3_600_000, now);
+      return `<Layer><ows:Identifier>${item.layerId}</ows:Identifier><Dimension><ows:Identifier>Time</ows:Identifier>${times}</Dimension><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible_Level${item.maxNativeZoom}</TileMatrixSet></TileMatrixSetLink></Layer>`;
+    }).join("");
+    const xml = `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1"><Contents>${layers}</Contents></Capabilities>`;
+    let capabilitiesRequests = 0;
+    const fetchCapabilities = async () => { capabilitiesRequests++; return { ok: true, text: async () => xml }; };
+    window.fetch = fetchCapabilities;
+    const tiles = [];
+    let failNext = false;
+    let requests = 0;
+    const imageUrl = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="red"/></svg>')}`;
+    const coords = { x: 1, y: 1, z: 2 };
+    const makeMap = () => {
+      const listeners = new Map();
+      return {
+        on(names, callback) { for (const name of names.split(" ")) listeners.set(name, callback); },
+        off(names) { for (const name of names.split(" ")) listeners.delete(name); },
+        fire(name) { listeners.get(name)?.(); },
+        createPane: () => document.createElement("div"),
+        removeLayer: () => {},
+      };
+    };
+    const L = {
+      tileLayer(url, options) {
+        const listeners = new Map();
+        const tile = {
+          url, options, opacity: options.opacity,
+          getTileUrl(point) { return `${url}/${point.z}/${point.y}/${point.x}`; },
+          createTile(point, done) {
+            requests++;
+            const image = new Image();
+            image.onload = () => done(null, image);
+            image.onerror = () => done(new Error("Imagem simulada indisponível."), image);
+            image.src = imageUrl;
+            return image;
+          },
+          on(name, callback) { listeners.set(name, callback); },
+          off(name) { listeners.delete(name); },
+          setOpacity(value) { this.opacity = value; },
+          fire(name, event) { listeners.get(name)?.(event); },
+        };
+        tiles.push(tile);
+        return tile;
+      },
+    };
+    const entry = (definition) => {
+      const members = new Set();
+      const statusNode = document.createElement("span");
+      statusNode.innerHTML = '<span class="layers-visually-hidden"></span>';
+      return { ...definition, opacity: 60, visible: true, members, statusNode,
+        layer: {
+          addLayer(tile) {
+            members.add(tile);
+            const fail = failNext;
+            failNext = false;
+            setTimeout(() => {
+              if (!members.has(tile)) return;
+              if (fail) { requests++; tile.fire("load"); return; }
+              tile.createTile(coords, (error, image) => {
+                if (!members.has(tile)) return;
+                if (!error) tile.fire("tileload", { tile: image, coords });
+                tile.fire("load");
+              });
+            }, 5);
+          },
+          removeLayer(tile) { members.delete(tile); },
+        },
+      };
+    };
+
+    try {
+      setTimeZone("UTC");
+      assert(snapToGoesGrid(new Date("2026-01-02T00:09:59Z")) === Date.parse("2026-01-02T00:00:00Z"),
+        "O arredondamento deve usar a grade UTC anterior.");
+      const first = entry(GOES_LAYERS[0]);
+      const second = entry(GOES_LAYERS[1]);
+      const timelineMap = makeMap();
+      const panel = document.createElement("aside");
+      panel.setAttribute("aria-hidden", "false");
+      const clock = document.createElement("div");
+      clock.hidden = true;
+      const controller = new GoesTimelineController(L, timelineMap, { panel, clock });
+      await controller.add(first);
+      document.body.append(controller.element);
+      assert(controller.current === now && first.currentTile.opacity === 0.6 &&
+        first.currentTile.options.maxNativeZoom === 7 && first.currentTile.url.includes(iso(now)),
+      "A primeira imagem deve usar um quadro real e a matriz correta.");
+      await controller.add(second);
+      const view = controller.view;
+      assert(view.buttons.loop.getAttribute("aria-pressed") === "true" && controller.refreshTimer &&
+        !controller.element.querySelector(".layer-temporal-retry"),
+      "A repetição deve iniciar ligada e a disponibilidade deve ser atualizada automaticamente.");
+      assert(view.frameLocal.textContent.includes("UTC") && view.frameMeta.textContent.includes("UTC"),
+        "O player deve identificar o fuso de exibição e o horário UTC.");
+      view.buttons.first.click();
+      await wait(() => !controller.busy);
+      view.buttons.play.click();
+      panel.setAttribute("aria-hidden", "true");
+      await wait(() => !clock.hidden);
+      assert(clock.textContent.includes("UTC"), "O mapa deve mostrar o horário enquanto o painel está oculto e o player reproduz.");
+      setTimeZone("America/Manaus");
+      assert(clock.textContent.includes("Manaus") && view.frameLocal.textContent.includes("Manaus"),
+        "O horário no mapa e no player deve acompanhar o fuso selecionado.");
+      const selectedFrames = controller.frames.join(",");
+      const requestCount = capabilitiesRequests;
+      controller.scheduleRefresh(5);
+      await wait(() => capabilitiesRequests > requestCount);
+      await wait(() => !controller.refreshOperation);
+      assert(capabilitiesRequests === requestCount + 1 && controller.playing &&
+        controller.frames.join(",") === selectedFrames && !controller.refreshError,
+      "Atualizar a disponibilidade não deve interromper o player nem alterar o período escolhido.");
+      window.fetch = async () => { throw new Error("Falha de atualização simulada"); };
+      await controller.refreshAvailability();
+      assert(controller.playing && controller.refreshError.includes("Falha de atualização simulada") &&
+        controller.capabilities && !view.status.hidden && clock.textContent.includes("Disponibilidade não atualizada"),
+      "Uma falha de atualização deve ser informada sem interromper a reprodução ou descartar os dados anteriores.");
+      window.fetch = fetchCapabilities;
+      await controller.refreshAvailability();
+      assert(!controller.refreshError, "Uma atualização bem-sucedida deve limpar o aviso anterior.");
+      panel.setAttribute("aria-hidden", "false");
+      await wait(() => clock.hidden);
+      view.buttons.play.click();
+      setTimeZone("UTC");
+      view.buttons.last.click();
+      await wait(() => !controller.busy);
+      assert(document.querySelectorAll(".goes-temporal").length === 1 && second.currentTile,
+        "As camadas devem compartilhar um único player e manter suas próprias imagens.");
+      const oldTile = first.currentTile;
+      view.buttons.prev.click();
+      assert(first.members.has(oldTile), "O quadro anterior deve permanecer até o próximo carregar.");
+      assert(first.statusNode.dataset.state === "", "Durante a troca não deve indicar uma imagem já sincronizada.");
+      await wait(() => !controller.busy && controller.current === now - 10 * 60_000);
+      assert(first.currentTile && !second.currentTile && second.members.size === 0 &&
+        second.temporalState === "missing" && second.statusNode.dataset.state === "missing",
+      "Um quadro ausente deve remover a imagem e atualizar o indicador.");
+      const gap = interval(now - 3 * 3_600_000, now - 20 * 60_000) + interval(now, now);
+      const revisedXml = xml.replace(gap, interval(now - 3 * 3_600_000, now));
+      window.fetch = async () => ({ ok: true, text: async () => revisedXml });
+      await controller.refreshAvailability();
+      assert(second.currentTile && second.temporalState === "available" && controller.current === now - 10 * 60_000,
+        "A atualização deve exibir uma imagem que passou a estar disponível no quadro pausado.");
+      window.fetch = fetchCapabilities;
+      await controller.refreshAvailability();
+      assert(!second.currentTile && second.temporalState === "missing",
+        "Se o quadro deixar de estar disponível, a atualização deve remover sua imagem.");
+      assert([...view.amount.options].map((option) => option.value).join(",") === "10,20,30,40,50,60",
+        "O intervalo em minutos deve usar múltiplos de 10.");
+      view.amount.value = "20";
+      view.amount.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !controller.busy);
+      assert(controller.deltaMinutes === 20, "O intervalo selecionado deve controlar todos os produtos.");
+      view.unit.value = "horas";
+      view.unit.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !controller.busy);
+      assert(view.amount.options.length === 60, "O intervalo em horas deve permitir de 1 a 60.");
+      view.unit.value = "minutos";
+      view.unit.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !controller.busy);
+      view.start.value = iso(now - 2 * 3_600_000).slice(0, 16);
+      view.start.dispatchEvent(new Event("change", { bubbles: true }));
+      await controller.add(second);
+      await wait(() => !controller.busy);
+      assert(Number.isFinite(controller.current) && controller.index < controller.frames.length,
+      "Alterar datas e adicionar uma camada durante o carregamento deve preservar a sincronização.");
+      view.buttons.first.click();
+      await wait(() => !controller.busy);
+      const nativeSetTimeout = window.setTimeout;
+      const delays = [];
+      window.setTimeout = (callback, delay, ...args) => { delays.push(delay); return nativeSetTimeout(callback, delay, ...args); };
+      view.buttons.play.click();
+      assert(delays.at(-1) >= 900 && delays.at(-1) <= 1000, "A velocidade 1x deve agendar até um quadro por segundo.");
+      view.buttons.play.click();
+      for (let i = 0; i < 6; i++) view.speed.click();
+      view.buttons.play.click();
+      assert(delays.at(-1) >= 0 && delays.at(-1) <= 143, "A velocidade 7x deve agendar até sete quadros por segundo.");
+      view.buttons.play.click();
+      window.setTimeout = nativeSetTimeout;
+      view.speed.click();
+      assert(view.speed.textContent === "1x", "Após 7x a velocidade deve retornar a 1x.");
+      view.buttons.loop.click();
+      assert(view.buttons.loop.getAttribute("aria-pressed") === "false", "A repetição deve poder ser desligada.");
+      view.buttons.loop.click();
+      assert(view.buttons.loop.getAttribute("aria-pressed") === "true", "A repetição deve poder ser religada.");
+
+      view.buttons.play.click();
+      view.buttons.play.click();
+      controller.go(1);
+      await wait(() => !controller.busy);
+      controller.go(2);
+      await wait(() => !controller.busy);
+      assert(controller.buffer.size === 4, "Os tiles carregados das duas camadas devem entrar no buffer.");
+      const previousRequests = requests;
+      controller.go(1);
+      await wait(() => !controller.busy);
+      controller.go(2);
+      await wait(() => !controller.busy);
+      assert(requests === previousRequests, "Repetir quadros em buffer não deve requisitar os mesmos tiles.");
+      view.start.value = iso(now - 110 * 60_000).slice(0, 16);
+      view.start.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !controller.busy);
+      assert(!controller.buffer.size && !controller.bufferActive, "Alterar o período deve descartar o buffer anterior.");
+      view.buttons.play.click();
+      view.buttons.play.click();
+      controller.go(2);
+      await wait(() => !controller.busy);
+      assert(controller.buffer.size > 0, "A nova reprodução deve preencher um novo buffer.");
+      const oldGeneration = controller.bufferGeneration;
+      timelineMap.fire("movestart");
+      assert(controller.buffer.size === 0 && controller.bufferBytes === 0, "Mover o mapa deve liberar o buffer.");
+      const sample = new Image();
+      sample.src = imageUrl;
+      await sample.decode();
+      controller.rememberTile("stale", sample, oldGeneration);
+      assert(controller.buffer.size === 0, "Um carregamento antigo não deve preencher o buffer após mover o mapa.");
+      const large = new Image();
+      large.src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="red"/></svg>')}`;
+      await large.decode();
+      for (let i = 0; i < 129; i++) controller.rememberTile(`tile-${i}`, large, controller.bufferGeneration);
+      assert(controller.bufferFull && controller.buffer.size === 128 && controller.bufferBytes === 128 * 1024 * 1024,
+        "O buffer deve respeitar o limite de 128 MiB sem descartar os primeiros tiles.");
+      controller.clearBuffer();
+      failNext = true;
+      view.buttons.last.click();
+      await wait(() => !controller.busy);
+      assert(!first.currentTile && first.temporalState === "unavailable",
+        "Falhar todos os tiles não deve deixar uma imagem antiga no mapa.");
+      assert(![...controller.buffer.keys()].some((key) => key.includes(first.layerId)),
+        "Tiles que falharam não devem entrar no buffer.");
+      controller.go(controller.frames.length - 2);
+      await wait(() => !controller.busy);
+      const beforeRetry = requests;
+      controller.go(controller.frames.length - 1);
+      await wait(() => !controller.busy);
+      assert(requests === beforeRetry + 1 && first.temporalState === "available",
+        "Um tile que falhou deve ser requisitado novamente, enquanto o tile válido é reutilizado.");
+      controller.remove(second);
+      controller.remove(first);
+      await wait(() => !controller.busy);
+      assert(first.members.size === 0 && second.members.size === 0 && !controller.element.isConnected &&
+        !controller.buffer.size && clock.hidden && controller.refreshTimer === null,
+        "Remover todas as camadas deve limpar os tiles e o player.");
+
+      document.body.insertAdjacentHTML("beforeend", `
+        <aside id="layers-panel"><button id="layers-add" disabled>Adicionar</button>
+          <div id="layers-list"></div><p id="layers-status"></p>
+          <section id="layers-catalog" hidden><button id="layers-catalog-close">Fechar</button>
+            <input id="layers-search"><p id="layers-catalog-status"></p>
+            <div id="layers-catalog-items"></div><p id="layers-search-empty"></p>
+          </section></aside>`);
+      L.layerGroup = () => {
+        const members = new Set();
+        return {
+          addTo() { return this; },
+          addLayer(tile) {
+            members.add(tile);
+            setTimeout(() => {
+              if (!members.has(tile)) return;
+              tile.createTile(coords, (error, image) => {
+                if (!members.has(tile)) return;
+                if (!error) tile.fire("tileload", { tile: image, coords });
+                tile.fire("load");
+              });
+            }, 5);
+          },
+          removeLayer(tile) { members.delete(tile); },
+        };
+      };
+      const map = makeMap();
+      initLayersManager(map, L, [{ setOpacity() {}, addTo() {} }], { setOpacity() {}, setVisible() {} });
+      const add = document.getElementById("layers-add");
+      document.querySelector('[data-layer-id="goes19-geocolor"]').click();
+      await wait(() => document.querySelector('.layer-card[data-layer-id="goes19-geocolor"]'));
+      const sharedPlayer = add.nextElementSibling;
+      assert(sharedPlayer.classList.contains("goes-temporal"), "O player deve ficar logo abaixo de Adicionar camada.");
+      assert(!sharedPlayer.querySelector(".goes-legend, .layer-temporal-status"),
+        "O player não deve exibir descrições nem mensagens de carregamento que alterem sua altura.");
+      const geoCard = document.querySelector('.layer-card[data-layer-id="goes19-geocolor"]');
+      geoCard.querySelector(".layer-swatch").click();
+      assert(!geoCard.querySelector(".layer-description").hidden &&
+        geoCard.querySelector(".layer-description").textContent.includes(GOES_LAYERS[0].description) &&
+        geoCard.querySelector(".layer-description").textContent.includes("Quadro ausente") &&
+        geoCard.querySelector(".layer-description").textContent.includes("Atualizando quadro") &&
+        geoCard.querySelector(".layer-description").textContent.includes("próxima imagem é carregada"),
+      "O indicador temporal deve abrir a descrição e os significados dos estados da própria camada.");
+      document.querySelector('.layers-catalog-item[data-layer-id="goes19-firetemp"]').click();
+      await wait(() => document.querySelector('.layer-card[data-layer-id="goes19-firetemp"]'));
+      await wait(() => [...document.querySelectorAll(".layer-temporal-indicator")]
+        .every((indicator) => indicator.dataset.state === "available"));
+      assert(add.nextElementSibling === sharedPlayer && document.querySelectorAll(".goes-temporal").length === 1 &&
+        document.querySelectorAll(".layer-card .goes-temporal").length === 0,
+      "Adicionar camadas deve manter um só player fora das barras.");
+      assert(document.querySelector('.layer-card[data-layer-id="goes19-geocolor"] .layer-swatch').getAttribute("aria-expanded") === "true" &&
+        document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-description').hidden,
+      "As descrições de camadas temporais devem abrir individualmente e manter seu estado.");
+      document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-remove').click();
+      assert(add.nextElementSibling === sharedPlayer, "O player deve permanecer enquanto houver camada temporal.");
+      document.querySelector('.layer-card[data-layer-id="goes19-geocolor"] .layer-remove').click();
+      assert(!sharedPlayer.isConnected && !document.querySelector(".goes-temporal"),
+        "O player deve desaparecer ao remover a última camada temporal.");
+      window.fetch = async () => { throw new Error("Falha de rede simulada"); };
+      const failed = entry(GOES_LAYERS[0]);
+      const failedController = new GoesTimelineController(L, makeMap());
+      await failedController.add(failed);
+      assert(failed.temporalState === "unavailable" && failed.statusNode.dataset.state === "unavailable" &&
+        failedController.view.status.textContent.includes("Falha de rede simulada"),
+      "Falhas no catálogo devem ser informadas no player e no indicador da camada.");
+      window.fetch = fetchCapabilities;
+      await failedController.refreshAvailability();
+      assert(failedController.frames.length && failed.currentTile && failed.temporalState === "available" &&
+        failedController.view.status.hidden,
+      "A atualização automática deve recuperar o player após uma falha inicial de catálogo.");
+      failedController.remove(failed);
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

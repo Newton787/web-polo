@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="pt-BR">
 <head><meta charset="utf-8"><title>POLO territory navigation tests</title>
+  <link rel="stylesheet" href="../assets/css/style.css?v=71">
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
 </head>
@@ -38,9 +39,17 @@
   <h3 id="territory-list-title" tabindex="-1"></h3><span id="territory-list-summary"></span><div id="territory-list"></div>
   <p id="monthly-status"></p><span id="monthly-legend-average-label"></span><div id="monthly-list"></div><p id="monthly-baseline-status"></p><p id="monthly-baseline-note"></p>
   <div id="overlay"></div>
+  <section id="territory-statistics"><h2 id="territory-heading" tabindex="-1">Estatísticas territoriais</h2></section>
+  <section id="thermal-count-section"><p id="thermal-count-status"></p><div id="thermal-count-content" hidden><canvas id="thermal-count-chart"></canvas><p id="thermal-count-chart-error" hidden></p><div id="thermal-count-values"></div></div></section>
+  <section id="thermal-trend-section" hidden><button id="thermal-trend-back">Voltar</button><p id="thermal-trend-status"></p><div id="thermal-trend-content" hidden><div class="trend-visual" style="width: 320px"><canvas id="thermal-trend-chart"></canvas><div class="thermal-trend-dates"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div></div><p id="thermal-chart-error" hidden></p><div id="thermal-trend-values"></div></div></section>
+  <p id="thermal-status"></p><span id="thermal-total"></span><span id="thermal-grouped"></span><span id="thermal-updated"></span>
   <script type="module">
-    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=36";
-    import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=12";
+    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=42";
+    import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
+    import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=25";
+    import { thermalCountSeries, thermalCountAnalysis } from "../assets/js/thermal-count-trend.js?v=6";
+    import { formatDateTime, setTimeZone, wallTimeToInstant } from "../assets/js/time-zone.js";
+    setTimeZone("UTC");
 
     const catalog = {
       estados: [{ id: "PA", nome: "Pará" }, { id: "MT", nome: "Mato Grosso" }, { id: "AM", nome: "Amazonas" }],
@@ -298,6 +307,19 @@
     };
 
     try {
+      setTimeZone("America/Manaus");
+      assert(formatDateTime("2026-01-08T00:20:00Z").includes("07/01/2026, 20:20") &&
+        wallTimeToInstant("2026-01-08", 10, "America/Manaus") === Date.parse("2026-01-08T14:00:00Z"),
+      "Horários e limites de Manaus devem ser convertidos sem alterar os instantes.");
+      setTimeZone("America/New_York");
+      assert(formatDateTime("2026-01-08T12:00:00Z").includes("07:00") &&
+        formatDateTime("2026-07-08T12:00:00Z").includes("08:00") &&
+        formatDateTime("2026-11-01T05:30:00Z") !== formatDateTime("2026-11-01T06:30:00Z"),
+      "A conversão deve respeitar as mudanças de horário de verão.");
+      setTimeZone("Asia/Kathmandu");
+      assert(formatDateTime("2026-01-08T00:20:00Z").includes("06:05"),
+        "A conversão deve respeitar fusos com frações de hora.");
+      setTimeZone("UTC");
       assert(formatTerritoryPercent(0, 0) === "—" && formatTerritoryPercent(0, 1000) === "0,0%" &&
         formatTerritoryPercent(1, 10000) === "<0,1%" && formatTerritoryPercent(1, 2000) === "0,1%",
       "Percentuais territoriais devem distinguir total zero e valores positivos muito pequenos.");
@@ -333,6 +355,72 @@
         calcularVariacaoJanela([6, 7, 7, 7, 8, 8], 3).tipo === "estavel" &&
         calcularSerieMediaMovel([1, 2, 3, 4], 3).join("|") === "||2|3",
       "Janelas devem exigir dois períodos completos e preservar a média móvel.");
+      const frp = Array.from({ length: 12 }, (_, i) => ({
+        interval_utc: new Date(Date.parse("2026-01-07T22:30:00Z") + i * 600000).toISOString().replace(".000Z", "Z"),
+        frp_mean: i + 1, frp_count: 1, detection_count: 1,
+      }));
+      const latestThermal = "2026-01-08T00:20:00Z";
+      const history = Array.from({ length: 72 }, (_, index) => ({
+        hour_utc: new Date(Date.parse("2026-01-08T00:00:00Z") - (71 - index) * 3600000).toISOString(),
+        groups: index === 70 ? null : [
+          { areas: { estados: ["PA"] }, count: index === 71 ? 3 : 1 },
+          { areas: { estados: ["MT"] }, count: 2 },
+        ],
+      }));
+      const counts12 = thermalCountSeries(history, latestThermal, 12, (areas) => areas.estados.includes("PA"));
+      assert(counts12.length === 12 && counts12[0].count === 1 && counts12[10].count === null &&
+        counts12[11].count === 3 && counts12[11].end === Date.parse(latestThermal) && counts12[11].partial,
+      "Evolução térmica deve usar o recorte de cada hora histórica, preservar lacunas e marcar a última hora parcial.");
+      const analysis = (counts) => thermalCountAnalysis(counts.map((count) => ({ count })));
+      const rising = analysis([1, 1, 1, 1, 2, 2, 2, 2]);
+      assert(rising.means.join("|") === "|||1|1.25|1.5|1.75|2" &&
+        rising.change.text === "▲ +100%" &&
+        analysis([1, 2, 3, 4, 5, 6, 7, 8]).trend.join("|") === "1|2|3|4|5|6|7|8" &&
+        analysis([8, 7, 6, 5, 4, 3, 2, 1]).trend.join("|") === "8|7|6|5|4|3|2|1" &&
+        analysis([4, 4, 4, 4, 1, 1, 1, 1]).change.text === "▼ -75%" &&
+        analysis([0, 0, 0, 0, 0, 0, 0, 0]).change.text === "• 0%" &&
+        analysis([0, 0, 0, 0, 0, 0, 0, 1]).change.text === "▲ Novo" &&
+        analysis([1, 1, 1, null, 2, 2, 2, 2]).change.text === "—" &&
+        analysis([1, 1, 1, null, 2, 2, 2, 2]).trend.every((value) => value === null),
+      "Variação e tendência devem respeitar lacunas e ausência de base.");
+      assert(thermalInactiveOpacity(latestThermal, latestThermal, 4320) === 1 &&
+        thermalInactiveOpacity("2026-01-06T12:20:00Z", latestThermal, 4320) === 0.5 &&
+        thermalInactiveOpacity("2026-01-05T00:20:00Z", latestThermal, 4320) === 0 &&
+        thermalInactiveOpacity("2026-01-04T00:20:00Z", latestThermal, 4320) === 0 &&
+        thermalInactiveOpacity("2026-01-08T00:30:00Z", latestThermal, 4320) === 1,
+        "Opacidade das anomalias inativas deve diminuir linearmente até 72 horas e permanecer entre 0 e 1.");
+      const evolution = thermalSeries(frp, "2026-01-08T00:20:00Z");
+      assert(evolution.slots.length === 12 && evolution.slots[0].interval === "2026-01-07T22:30:00Z" &&
+        evolution.slots[11].interval === "2026-01-08T00:20:00Z" &&
+        Math.abs(evolution.slots[3].mean - 250 / 12) < 1e-10 &&
+        Math.abs(evolution.slots[0].mean - 100 / 12) < 1e-10 &&
+        Math.abs(evolution.change - 950) < 1e-10,
+      "A evolução térmica deve começar progressivamente e limitar a média a quatro coletas.");
+      const gap = thermalSeries(frp.filter((slot) => slot.interval_utc !== frp[4].interval_utc), "2026-01-08T00:20:00Z");
+      assert(gap.slots.slice(0, 5).every((slot) => slot.mean === null) &&
+        Math.abs(gap.slots[5].mean - 50) < 1e-10 &&
+        Math.abs(gap.slots[6].mean - 650 / 12) < 1e-10,
+      "Lacunas devem excluir médias anteriores e reiniciar a média na sequência mais recente.");
+      for (const count of [2, 3]) {
+        const recent = thermalSeries(frp.slice(-count), "2026-01-08T00:20:00Z");
+        const expectedFirst = (13 - count) / 12 * 100;
+        const expectedLast = (25 - count) / 24 * 100;
+        assert(recent.slots.slice(0, -count).every((slot) => slot.mean === null) &&
+          recent.slots.slice(-count).every((slot) => slot.mean !== null) &&
+          Math.abs(recent.first.mean - expectedFirst) < 1e-10 &&
+          Math.abs(recent.last.mean - expectedLast) < 1e-10 &&
+          Math.abs(recent.change - (expectedLast / expectedFirst - 1) * 100) < 1e-10,
+        `Uma sequência recente de ${count} coletas deve gerar linha e variação.`);
+      }
+      const isolated = thermalSeries([...frp.slice(0, 4), frp[11]], "2026-01-08T00:20:00Z");
+      assert(isolated.slots.every((slot) => slot.mean === null) && isolated.change === null,
+        "Uma coleta recente isolada não deve gerar linha, mesmo com sequência antiga.");
+      const missingLatest = thermalSeries(frp.slice(0, 11), "2026-01-08T00:20:00Z");
+      assert(missingLatest.slots.every((slot) => slot.mean === null) && missingLatest.change === null,
+        "FRP ausente na coleta mais recente não deve produzir média de uma sequência antiga.");
+      const zeros = thermalSeries(frp.map((slot) => ({ ...slot, frp_mean: 0 })), "2026-01-08T00:20:00Z");
+      assert(zeros.slots[3].mean === 0 && zeros.change === null,
+        "Média inicial zero não pode gerar variação percentual.");
       const controller = initOperationalFires(map, L);
       await new Promise((resolve, reject) => {
         const deadline = Date.now() + 3000;
@@ -347,21 +435,25 @@
         const deadline = Date.now() + 3000;
         function check() {
           const chart = Chart.getChart(document.getElementById("trend-chart"));
-          if (chart?.data.labels.at(-1) === "08/01") resolve();
+          if (chart?.data.labels.at(-1).includes("08/01")) resolve();
           else if (Date.now() >= deadline) reject(new Error("Gráfico diário não carregou."));
           else setTimeout(check, 10);
         }
         check();
       });
       const trendChart = Chart.getChart(document.getElementById("trend-chart"));
+      assert(trendChart.data.labels.every((label) => /^\d{2}\/\d{2}$/.test(label)) &&
+        trendChart.data.labels.at(-1) === "08/01",
+      "Rótulos do gráfico diário devem conter apenas dia e mês no fuso selecionado.");
       const lastSevenDays = trendChart?.data.datasets[1].data.slice(-7);
       const partialChecks = {
-        date: trendChart?.data.labels.at(-1) === "08/01",
+        date: trendChart?.data.labels.at(-1).includes("08/01"),
         bar: trendChart?.data.datasets[1].data.at(-1) === trendChart?.data.datasets[1].data.at(-2),
         mean: Math.abs(trendChart?.data.datasets[0].data.at(-1) -
           lastSevenDays?.reduce((sum, value) => sum + value, 0) / 7) < 0.001,
         hatch: trendChart?.getDatasetMeta(1).data.at(-1).options.backgroundColor instanceof CanvasPattern,
-        table: document.getElementById("trend-values").textContent.includes("2026-01-08 (parcial)"),
+        table: document.getElementById("trend-values").textContent.includes("08/01/2026, 00:00") &&
+          document.getElementById("trend-values").textContent.includes("(parcial, fim inclusivo)"),
         status: document.getElementById("trend-status").textContent.includes("dia corrente parcial"),
       };
       assert(Object.values(partialChecks).every(Boolean),
@@ -441,7 +533,26 @@
         path.querySelectorAll("button")[0].textContent === "Amazônia Legal" &&
         path.querySelectorAll("button").length === 2,
         "Clique sobre focos deve priorizar o foco desenhado por último, mesmo com zoom distante.");
+      const beforeZone = total();
+      const beforeBar = Chart.getChart(document.getElementById("trend-chart")).data.datasets[1].data.at(-1);
+      setTimeZone("America/Manaus");
+      assert(popupContent.textContent.includes("America/Manaus") &&
+        document.getElementById("fires-status").textContent.includes("America/Manaus") &&
+        document.querySelector("#trend-values tbody tr:last-child").textContent.includes("07/01/2026, 20:00") &&
+        Chart.getChart(document.getElementById("trend-chart")).data.labels.at(-1) === "07/01" &&
+        total() === beforeZone && Chart.getChart(document.getElementById("trend-chart")).data.datasets[1].data.at(-1) === beforeBar,
+      "Trocar o fuso deve atualizar popup e intervalos sem alterar contagens.");
+      setTimeZone("UTC");
+      controller.setAnalysisVisible(false);
+      popupContent = null;
+      stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT")
+        .click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
+      assert(!popupContent && document.getElementById("map-place").textContent === "Mato Grosso",
+        "Focos ocultos não devem interceptar cliques nos limites territoriais.");
+      controller.setAnalysisVisible(true);
       pointsVisible = false;
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
       rankRow("Pará").click();
       assert(document.getElementById("map-place").textContent === "Pará" &&
         document.getElementById("map-description").textContent === "Focos de calor · limites simplificados",
@@ -856,6 +967,155 @@
         total() === "1" &&
         document.querySelector("#monthly-list .monthly-value-current").firstChild.textContent === "1",
       "Selecionar uma TI deve preservar o filtro pai nos totais operacionais e mensais.");
+      let thermalChanges = 0;
+      const unsubscribe = controller.onSelectionChange(() => { thermalChanges += 1; });
+      const thermalFeatures = fires.features.map((feature, index) => ({
+        ...feature, properties: { ...feature.properties, active: index === 0 || index === 3,
+          areas: { ...feature.properties.areas, ucs: index === 0 ? ["4", "4", "6", "8"] : feature.properties.areas.ucs } },
+      }));
+      controller.setThermalFeatures(thermalFeatures);
+      controller.setMode("thermal");
+      assert(controller.matchesSelection(fires.features[0].properties.areas) &&
+        !controller.matchesSelection(fires.features[2].properties.areas) &&
+        document.getElementById("map-description").textContent === "Anomalia térmica · GOES-19",
+      "Anomalia térmica deve preservar a interseção estrita do estado e TI no ponto representativo.");
+      assert(document.getElementById("territory-list-summary").textContent.includes("1 anomalia") &&
+        rankRow("Terra indígena").getAttribute("aria-label").includes("1 ativa e 0 inativas"),
+      "Ranking térmico deve respeitar a interseção e contar anomalias, não focos.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
+      assert(thermalChanges > 1 && controller.matchesSelection(fires.features[2].properties.areas),
+        "Alterar o recorte térmico deve notificar a camada e atualizar sua seleção.");
+      assert(document.getElementById("territory-list-summary").textContent.includes("4 anomalias") &&
+        rankRow("Pará").getAttribute("aria-label").includes("1 ativa e 1 inativa") &&
+        [...rankRow("Pará").querySelectorAll(".thermal-rank-row strong")].map((node) => node.textContent).join("|") === "1|1" &&
+        [...rankRow("Pará").querySelectorAll(".thermal-rank-bar")].map((node) => node.style.getPropertyValue("--bar-width")).join("|") === "50%|50%",
+      "Ranking de estados deve separar os totais ativos e inativos.");
+      browseCategory("Municípios");
+      assert(rankRow("Melgaço").getAttribute("aria-label").includes("1 ativa e 0 inativas") &&
+        rankRow("Barão de Melgaço").getAttribute("aria-label").includes("1 ativa e 1 inativa"),
+      "Ranking municipal deve classificar cada agrupamento pelo ponto representativo.");
+      const noFireActive = {
+        ...thermalFeatures[0],
+        properties: { ...thermalFeatures[0].properties, areas: { ...thermalFeatures[0].properties.areas, municipios: ["9"] } },
+      };
+      controller.setThermalFeatures([...thermalFeatures, thermalFeatures[1], thermalFeatures[1], thermalFeatures[1], noFireActive]);
+      assert([...document.querySelectorAll("#territory-list .territory-rank-name")].slice(0, 4)
+        .map((node) => node.textContent.split(" — ")[0]).join("|") === "Barão de Melgaço|Melgaço|Sem focos|Gurupá" &&
+        rankRow("Barão de Melgaço").querySelector(".thermal-rank-bar").style.getPropertyValue("--bar-width") === "25%" &&
+        rankRow("Gurupá").querySelector(".thermal-territory-inactive").style.getPropertyValue("--bar-width") === "100%",
+      "Ranking térmico deve priorizar ativas, desempatar por inativas e nome, e manter barras na escala do maior total.");
+      controller.setThermalFeatures(thermalFeatures);
+      browseCategory("Terras indígenas");
+      assert(document.getElementById("territory-list-summary").textContent.includes("3 anomalias") &&
+        rankRow("Terra indígena").getAttribute("aria-label").includes("1 ativa e 1 inativa"),
+      "Ranking de terras indígenas deve contar separadamente ativos e inativos.");
+      browseCategory("Unidades de conservação");
+      assert(document.getElementById("territory-list-summary").textContent.includes("3 anomalias") &&
+        rankRow("Parque").getAttribute("aria-label").includes("2 anomalias, 1 ativa e 1 inativa") &&
+        rankRow("Reserva").getAttribute("aria-label").includes("2 anomalias"),
+      "UCs sobrepostas devem contar cada agrupamento uma vez por território e uma vez no total.");
+      rankRow("Parque").click();
+      assert(document.getElementById("territory-list-summary").textContent.includes("2 anomalias"),
+        "Selecionar uma UC no ranking deve filtrar as anomalias.");
+      controller.setThermalFeatures(null);
+      assert(rankRow("Parque").getAttribute("aria-label").includes("dados indisponíveis"),
+        "Falha dos dados térmicos não deve exibir contagens antigas.");
+      unsubscribe();
+      controller.setMode("fires");
+      assert(path.textContent.includes("Pará") && path.textContent.includes("Terra indígena") && total() === "1",
+        "Alterar o recorte térmico não deve substituir o recorte salvo dos focos.");
+      const feature = {
+        type: "Feature", geometry: { type: "Point", coordinates: [0, 0] },
+        properties: { satellite: "GOES-19", cluster_id: 1, cluster_count: 1, active: true,
+          acq_datetime_utc: "2026-01-08T00:20:00Z", municipality: "Melgaço", state: "PA",
+          interval_frp: [{ interval_utc: "2026-01-08T00:20:00Z", frp_mean: 10, frp_count: 1, detection_count: 1 }],
+          areas: { estados: ["PA"], municipios: ["1"], ucs: [], tis: [] } },
+      };
+      window.fetch = async () => ({ ok: true, json: async () => ({
+        type: "FeatureCollection", features: [feature],
+        metadata: { generated_utc: "2026-01-08T00:30:00Z", latest_detection_utc: "2026-01-08T00:20:00Z", window_minutes: 4320 },
+      }) });
+      let markerEvents;
+      let selectionChanged;
+      let matches = true;
+      let popupClosed = false;
+      const thermalMap = { createPane: () => document.createElement("div"), hasLayer: () => true,
+        removeLayer() {}, closePopup() { popupClosed = true; markerEvents.popupclose(); } };
+      const thermalLayer = { addTo() { return this; }, clearLayers() {} };
+      const thermalL = { layerGroup: () => thermalLayer, circleMarker: () => {
+        markerEvents = {};
+        return { bindPopup() { return this; }, on(name, callback) { markerEvents[name] = callback; return this; }, addTo() { return this; } };
+      } };
+      const thermalTerritory = { matchesSelection: () => matches, onSelectionChange(callback) { selectionChanged = callback; },
+        setThermalFeatures() { selectionChanged(); } };
+      const thermal = initThermalAnomaly(thermalMap, thermalL, thermalTerritory);
+      thermal.setVisible(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const territorySection = document.getElementById("territory-statistics");
+      const countSection = document.getElementById("thermal-count-section");
+      const trendSection = document.getElementById("thermal-trend-section");
+      assert(typeof markerEvents.popupopen === "function" && typeof markerEvents.popupclose === "function" &&
+        !territorySection.hidden && !countSection.hidden && trendSection.hidden,
+        "Sem seleção, devem aparecer as estatísticas territoriais e agregadas.");
+      markerEvents.popupopen();
+      assert(territorySection.hidden && countSection.hidden && !trendSection.hidden &&
+        document.querySelectorAll("#thermal-trend-values tbody tr").length === 12,
+      "Selecionar uma anomalia deve substituir as estatísticas pela evolução do agrupamento.");
+      const thermalChart = Chart.getChart(document.getElementById("thermal-trend-chart"));
+      assert(document.getElementById("thermal-trend-start-date").textContent === "07/01" &&
+        document.getElementById("thermal-trend-end-date").textContent === "08/01" &&
+        thermalChart.data.labels[0] === "22:30" && thermalChart.data.labels[11] === "00:20" &&
+        thermalChart.data.labels[1] === "22:40",
+      "O eixo deve mostrar as datas inicial e final no fuso selecionado, com horários nas demais coletas.");
+      const startDate = document.getElementById("thermal-trend-start-date");
+      const endDate = document.getElementById("thermal-trend-end-date");
+      const datesAligned = () => [startDate, endDate].every((date, index) => {
+        const label = thermalChart.scales.x.getLabelItems()[index ? 11 : 0];
+        thermalChart.ctx.save();
+        thermalChart.ctx.font = label.font.string;
+        const width = thermalChart.ctx.measureText(label.label).width;
+        thermalChart.ctx.restore();
+        const { rotation, translation } = label.options;
+        const cos = Math.cos(rotation), sin = Math.sin(rotation);
+        const centerX = translation[0] - width / 2 * cos - label.textOffset * sin;
+        const centerY = translation[1] - width / 2 * sin + label.textOffset * cos;
+        const halfWidth = (width * Math.abs(cos) + label.font.lineHeight * Math.abs(sin)) / 2;
+        const canvasRect = thermalChart.canvas.getBoundingClientRect();
+        const dateRect = date.getBoundingClientRect();
+        const left = dateRect.left - canvasRect.left, right = dateRect.right - canvasRect.left;
+        return Math.abs(dateRect.top + dateRect.height / 2 - canvasRect.top - centerY) < 1 &&
+          (index ? left >= centerX + halfWidth : right <= centerX - halfWidth) &&
+          left >= 0 && right <= canvasRect.width;
+      });
+      assert(datesAligned(), "As datas devem ficar na altura dos horários extremos, sem sobreposição ou corte.");
+      thermalChart.resize(240, 165);
+      assert(datesAligned(), "As datas devem acompanhar o redimensionamento do gráfico.");
+      setTimeZone("America/Manaus");
+      assert(document.getElementById("thermal-trend-start-date").textContent === "07/01" &&
+        document.getElementById("thermal-trend-end-date").textContent === "07/01" &&
+        Chart.getChart(document.getElementById("thermal-trend-chart")).data.labels[11] === "20:20",
+      "As datas e horários da anomalia devem acompanhar a mudança de fuso.");
+      setTimeZone("UTC");
+      markerEvents.popupclose();
+      assert(!territorySection.hidden && !countSection.hidden && trendSection.hidden,
+        "Fechar o popup da anomalia deve restaurar as estatísticas.");
+      markerEvents.popupopen();
+      document.getElementById("thermal-trend-back").click();
+      assert(!territorySection.hidden && !countSection.hidden && trendSection.hidden && popupClosed &&
+        document.activeElement.id === "territory-heading",
+      "Voltar deve restaurar as estatísticas, fechar o popup e devolver o foco.");
+      markerEvents.popupopen();
+      matches = false;
+      selectionChanged();
+      assert(!territorySection.hidden && !countSection.hidden && trendSection.hidden,
+        "Uma anomalia fora do recorte deve ser desmarcada e as estatísticas restauradas.");
+      matches = true;
+      selectionChanged();
+      markerEvents.popupopen();
+      thermal.setVisible(false);
+      assert(!territorySection.hidden && !countSection.hidden && trendSection.hidden,
+        "Sair do modo térmico deve restaurar a seção territorial compartilhada.");
       document.getElementById("result").textContent = "PASS";
     } catch (error) {
       document.getElementById("result").textContent = `FAIL: ${error.message}`;

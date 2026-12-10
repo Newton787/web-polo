@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>POLO Sentinel-2 tests</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+  <output id="result">RUNNING</output>
+  <div id="map" style="width: 320px; height: 240px"></div>
+  <div id="status" hidden></div>
+  <script type="module">
+    import { createSentinelLayer, latestSentinelScenes, sentinelScale } from "../assets/js/sentinel2-layer.js?v=3";
+    const result = document.getElementById("result");
+    const status = document.getElementById("status");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const wait = async (condition) => {
+      const deadline = Date.now() + 5000;
+      while (!condition()) {
+        if (Date.now() > deadline) throw new Error("Tempo esgotado.");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    const scenes = [
+      { id: "S2B_20MQA_20261208_0_L2A", properties: { datetime: "2026-12-08T10:00:00Z", "eo:cloud_cover": 8 } },
+      { id: "S2C_20MQA_20261210_0_L2A", properties: { datetime: "2026-12-10T10:00:00Z", "eo:cloud_cover": 10 } },
+      { id: "S2B_20MRA_20261209_0_L2A", properties: { datetime: "2026-12-09T10:00:00Z", "eo:cloud_cover": 20 } },
+      { id: "S2C_20MQA_20261211_0_L2A", properties: { datetime: "2026-12-11T10:00:00Z", "eo:cloud_cover": 20.01 } },
+    ];
+    const requests = [];
+    const parsed = [];
+    let fail = false;
+    let holdSearch = false;
+    let releaseSearch;
+    let newestTransparent = false;
+    let allTransparent = false;
+    let failParse = false;
+    let noScenes = false;
+    const centerStates = [];
+    window.fetch = async (input) => {
+      const url = new URL(input);
+      requests.push(url);
+      if (fail) return { ok: false, status: 503 };
+      if (url.pathname === "/v1/search") {
+        if (holdSearch) await new Promise((resolve) => { releaseSearch = resolve; });
+        if (noScenes) return { ok: true, json: async () => ({ features: [], links: [] }) };
+        if (!url.searchParams.has("next")) {
+          const next = new URL(url);
+          next.searchParams.set("next", "page2");
+          next.searchParams.set("fields", JSON.stringify({ include: ["properties.eo:cloud_cover"], exclude: ["assets"] }));
+          next.searchParams.delete("query");
+          return { ok: true, json: async () => ({ features: scenes.slice(0, 2), links: [{ rel: "next", href: next.href }] }) };
+        }
+        assert(url.searchParams.get("fields") === "properties.eo:cloud_cover,-assets" &&
+          JSON.parse(url.searchParams.get("query"))["eo:cloud_cover"].lte === 20,
+        "A paginação deve preservar o filtro e pedir o percentual de nuvens.");
+        return { ok: true, json: async () => ({ features: scenes.slice(2), links: [] }) };
+      }
+      const id = url.pathname.split("/").pop();
+      return { ok: true, json: async () => ({ assets: { visual: { href: `https://sentinel-cogs.s3.us-west-2.amazonaws.com/${id}.tif` } } }) };
+    };
+    window.parseGeoraster = async (url) => {
+      parsed.push(url);
+      if (failParse) throw new Error("Falha simulada ao ler imagem.");
+      return { url };
+    };
+    window.GeoRasterLayer = L.GridLayer.extend({
+      createTile() {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 256;
+        if (!allTransparent && (!newestTransparent || !this.options.georaster.url.includes("20261210"))) {
+          canvas.getContext("2d").fillRect(0, 0, 256, 256);
+        }
+        return canvas;
+      },
+    });
+    const map = L.map("map", { zoomControl: false }).setView([-4, -60], 8);
+    map.createPane("sentinel-test");
+    const layer = createSentinelLayer(L, map, "sentinel-test", status, (state) => centerStates.push(state));
+    try {
+      assert(latestSentinelScenes(scenes).map((scene) => scene.id).join(",") ===
+        "S2B_20MRA_20261209_0_L2A,S2C_20MQA_20261210_0_L2A",
+      "Deve escolher a cena mais recente com até 20% de nuvens por quadrícula e ordenar por data.");
+      let invalidCloud = false;
+      try {
+        latestSentinelScenes([{ id: scenes[0].id, properties: { datetime: scenes[0].properties.datetime } }]);
+      } catch (error) {
+        invalidCloud = error.message.includes("inválida");
+      }
+      assert(invalidCloud, "Uma cena sem percentual de nuvens válido não deve ser exibida.");
+      const fakeMap = {
+        getSize: () => ({ x: 100, y: 100 }),
+        containerPointToLatLng: (point) => point,
+        distance: () => 1500000 * 0.0254 / 96,
+      };
+      assert(Math.abs(sentinelScale(fakeMap) - 1500000) < 0.01,
+        "A escala deve usar metros por pixel CSS a 96 dpi.");
+      layer.addTo(map);
+      assert(sentinelScale(map) > 1500000 && !status.hidden && status.textContent.includes("fora da escala") && requests.length === 0,
+        "Fora da escala não deve consultar nem desenhar imagens.");
+      const distance = map.distance;
+      map.distance = () => 1500000 * 0.0254 / 96;
+      map.fire("moveend");
+      await wait(() => parsed.length === 2 && status.hidden);
+      assert(requests.length > 0, "A escala exata de 1:1.500.000 deve permitir imagens.");
+      const boundaryRequests = requests.length;
+      map.distance = () => 1500000.1 * 0.0254 / 96;
+      map.fire("moveend");
+      assert(status.textContent.includes("fora da escala") && requests.length === boundaryRequests,
+        "Uma escala maior que 1:1.500.000 deve interromper a exibição e a consulta.");
+      map.distance = distance;
+      requests.length = 0;
+      parsed.length = 0;
+      map.setView([-4, -60], 9, { animate: false });
+      assert(sentinelScale(map) <= 1500000, "O zoom 9 deve estar dentro da escala na Amazônia.");
+      await wait(() => parsed.length === 2 && status.hidden);
+      assert(!parsed.some((url) => url.includes("20261208")) && parsed[0].includes("20261209") && parsed[1].includes("20261210"),
+        "Somente as cenas mais recentes devem ser carregadas, das mais antigas às mais novas.");
+      const search = requests.find((url) => url.pathname === "/v1/search");
+      const [start, end] = search.searchParams.get("datetime").split("/").map(Date.parse);
+      assert(end - start === 90 * 24 * 60 * 60 * 1000, "A busca deve cobrir exatamente os últimos 90 dias.");
+      assert(JSON.parse(search.searchParams.get("query"))["eo:cloud_cover"].lte === 20,
+        "O catálogo deve filtrar cenas com no máximo 20% de nuvens.");
+      assert(search.searchParams.get("fields").includes("properties.eo:cloud_cover"),
+        "A busca deve solicitar explicitamente o percentual para validar as cenas.");
+      await wait(() => centerStates.at(-1)?.date === Date.parse("2026-12-10T10:00:00Z"));
+      newestTransparent = true;
+      map.fire("moveend");
+      await wait(() => centerStates.at(-1)?.date === Date.parse("2026-12-09T10:00:00Z"));
+      assert(centerStates.at(-1).date !== Date.parse("2026-12-10T10:00:00Z"),
+        "Pixels transparentes devem mostrar a data da imagem mais antiga efetivamente visível.");
+      newestTransparent = false;
+      allTransparent = true;
+      map.fire("moveend");
+      await wait(() => centerStates.at(-1)?.message.includes("Sem imagem no centro do mapa com até 20%"));
+      allTransparent = false;
+      failParse = true;
+      map.fire("moveend");
+      await wait(() => centerStates.at(-1)?.message === "Imagem no centro indisponível ou não carregou.");
+      failParse = false;
+      noScenes = true;
+      map.fire("moveend");
+      await wait(() => status.textContent.includes("nenhuma imagem com até 20%"));
+      assert(centerStates.at(-1)?.message.includes("20%"), "A ausência de cenas deve informar o filtro de nuvens.");
+      noScenes = false;
+      layer.setOpacity(0.35);
+      assert(map.getPane("sentinel-test").style.opacity === "0.35", "A opacidade deve ser aplicada ao mosaico.");
+      const count = requests.length;
+      map.setZoom(8, { animate: false });
+      assert(status.textContent.includes("fora da escala") && requests.length === count,
+        "Ao afastar o mapa deve ocultar os quadros sem novas consultas.");
+      assert(centerStates.at(-1)?.message.includes("Fora da escala"),
+        "Fora da escala não deve continuar mostrando uma data antiga.");
+      map.removeLayer(layer);
+      assert(status.hidden && !map.hasLayer(layer), "Remover deve limpar o aviso e a camada.");
+      assert(centerStates.at(-1)?.message.includes("oculta"), "Ocultar deve limpar a data do centro.");
+      fail = true;
+      map.setZoom(10, { animate: false });
+      layer.addTo(map);
+      await wait(() => status.classList.contains("error"));
+      assert(status.textContent.includes("503"), "Falhas do catálogo devem ser informadas.");
+      map.removeLayer(layer);
+      fail = false;
+      holdSearch = true;
+      layer.addTo(map);
+      await wait(() => releaseSearch);
+      const parsedBeforeRemoval = parsed.length;
+      map.removeLayer(layer);
+      releaseSearch();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert(status.hidden && parsed.length === parsedBeforeRemoval && !map.hasLayer(layer),
+        "Uma resposta atrasada não deve restaurar a camada removida.");
+      map.remove();
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+      map.remove();
+    }
+  </script>
+</body>
+</html>

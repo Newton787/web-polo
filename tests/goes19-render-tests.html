@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>POLO GOES rendering tests</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../assets/css/style.css?v=100">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>#test-map { width: 320px; height: 320px; }</style>
+</head>
+<body>
+  <output id="result">RUNNING</output>
+  <div id="test-map"></div>
+  <script type="module">
+    import { GOES_LAYERS, GoesTimelineController, snapToGoesGrid } from "../assets/js/goes19-player.js?v=12";
+
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const map = L.map("test-map", { fadeAnimation: true, zoomAnimation: false }).setView([-5, -60], 3);
+    map.createPane("reference-goes19-geocolor");
+    let requests = 0;
+    const leaflet = {
+      tileLayer(url, options) {
+        const layer = L.tileLayer(url, options);
+        const createTile = layer.createTile.bind(layer);
+        layer.createTile = (coords, done) => {
+          requests++;
+          return createTile(coords, done);
+        };
+        layer.getTileUrl = (coords) => {
+          const label = encodeURIComponent(`${url} ${coords.z}/${coords.x}/${coords.y}`);
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="red"/><desc>${label}</desc></svg>`;
+          return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        };
+        return layer;
+      },
+    };
+
+    try {
+      assert(map._fadeAnimated, "O teste precisa da animação padrão de tiles do Leaflet.");
+      const now = snapToGoesGrid(Date.now() - 20 * 60_000);
+      const controller = new GoesTimelineController(leaflet, map);
+      controller.capabilities = new Map([[GOES_LAYERS[0].layerId, {
+        matrix: "GoogleMapsCompatible_Level7", ranges: [[now - 3 * 3_600_000, now]],
+      }]]);
+      controller.capabilitiesAt = Date.now();
+      const entry = { ...GOES_LAYERS[0], visible: true, opacity: 60, layer: L.layerGroup().addTo(map) };
+      await controller.add(entry);
+      controller.bufferActive = true;
+      const loadAndCheck = async (index) => {
+        await controller.load(index);
+        assert(entry.temporalState === "available", "O quadro deve estar disponível.");
+        const container = entry.currentTile.getContainer();
+        const tiles = [...container.querySelectorAll(".leaflet-tile-loaded")];
+        assert(tiles.length > 0 && tiles.every((tile) => getComputedStyle(tile).opacity === "1"),
+          "Tiles carregados devem estar totalmente visíveis quando o quadro anterior for removido.");
+        assert(getComputedStyle(container).opacity === "0.6", "A opacidade configurada deve ser preservada.");
+      };
+      await loadAndCheck(0);
+      await loadAndCheck(1);
+      const beforeReplay = requests;
+      const started = performance.now();
+      await loadAndCheck(0);
+      await loadAndCheck(1);
+      await loadAndCheck(0);
+      assert(requests === beforeReplay, "Repetir quadros em buffer não deve criar novas requisições.");
+      assert(performance.now() - started < 400, "A troca em buffer não deve esperar o fade de 200 ms por quadro.");
+      assert(entry.currentTile.getContainer().querySelector("canvas.leaflet-tile-loaded"),
+        "O teste deve reutilizar tiles em canvas.");
+      controller.frames = controller.frames.slice(0, 2);
+      controller.speed = 7;
+      controller.repeating = true;
+      const observedOpacities = [];
+      const load = controller.load.bind(controller);
+      controller.load = async (index) => {
+        await load(index);
+        observedOpacities.push([...entry.currentTile.getContainer().querySelectorAll(".leaflet-tile-loaded")]
+          .every((tile) => getComputedStyle(tile).opacity === "1"));
+      };
+      controller.view.buttons.play.click();
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      controller.view.buttons.play.click();
+      assert(observedOpacities.length >= 3 && observedOpacities.every(Boolean) && requests === beforeReplay,
+        "O looping a 7x deve manter os tiles visíveis e reutilizar os quadros.");
+      const other = leaflet.tileLayer("other", { opacity: 1 });
+      await new Promise((resolve) => { other.on("load", resolve); other.addTo(map); });
+      const otherTiles = [...other.getContainer().querySelectorAll(".leaflet-tile-loaded")];
+      assert(otherTiles.some((tile) => Number(getComputedStyle(tile).opacity) < 1),
+        "O fade padrão das outras camadas raster deve permanecer inalterado.");
+      other.remove();
+      controller.remove(entry);
+      map.remove();
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+      map.remove();
+    }
+  </script>
+</body>
+</html>

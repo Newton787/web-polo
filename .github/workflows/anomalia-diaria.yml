@@ -130,6 +130,8 @@ jobs:
           python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --combine data/cache/historico-mensal --current-year "$year" --output-dir data/live
       - name: Atualizar focos operacionais
         run: python scripts/etl_focos_operacionais.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
+      - name: Atualizar anomalia térmica
+        run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
       - name: Preparar o site
         shell: bash
         run: |
@@ -138,6 +140,7 @@ jobs:
           cp index.html _site/
           cp -R assets _site/assets
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
+          cp data/live/anomalia_termica.geojson _site/data/live/
           cp data/live/focos_*.geojson data/live/focos_contagens.json data/live/focos_diarios.json data/live/focos_mensais.json data/live/focos_historicos.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/limites_ucs.geojson data/live/limites_tis.geojson data/live/territorios_focos.json _site/data/live/
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -147,6 +150,9 @@ jobs:
     needs: preparar-focos
     if: ${{ !cancelled() && needs.preparar-focos.result == 'success' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: polo-pages-publication
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

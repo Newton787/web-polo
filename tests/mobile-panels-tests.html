@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO mobile panel tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <iframe id="app" title="POLO" style="width: 390px; height: 844px"></iframe>
+  <script>
+    const result = document.getElementById("result");
+    const frame = document.getElementById("app");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const waitFor = async (condition) => {
+      const deadline = Date.now() + 5000;
+      while (!condition()) {
+        if (Date.now() > deadline) throw new Error("Tempo esgotado aguardando atualização do painel.");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+
+    frame.addEventListener("load", async () => {
+      try {
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        const viewport = doc.getElementById("sidebar-panel-viewport");
+        const track = doc.getElementById("sidebar-panel-track");
+        const labelTrack = doc.getElementById("polo-label-track");
+        const territory = doc.getElementById("territorial-panel");
+        const layers = doc.getElementById("layers-panel");
+        const layersEyebrow = layers.querySelector(".layers-body > .eyebrow");
+        const invite = doc.querySelector(".polo-scroll-trigger");
+        await waitFor(() => viewport.classList.contains("is-mobile-ready"));
+        assert(win.getComputedStyle(layersEyebrow).display === "none",
+          "O título e a linha do gerenciador devem ficar ocultos no celular.");
+        assert(win.getComputedStyle(doc.getElementById("reference-clock")).display === "none" &&
+          win.getComputedStyle(doc.getElementById("time-zone")).display !== "none",
+        "No celular, apenas o relógio deve ser ocultado.");
+        assert(!territory.inert && layers.inert, "Painel territorial deve iniciar ativo.");
+        assert(!doc.querySelector(".mobile-panel-switch"), "Não deve haver botões de alternância.");
+        assert(win.getComputedStyle(invite.parentElement).backgroundColor ===
+          win.getComputedStyle(doc.querySelector(".sidebar")).backgroundColor,
+        "O fundo do convite deve ser igual ao da barra lateral.");
+        assert(win.getComputedStyle(doc.querySelector(".polo-label-viewport")).maskImage.includes("linear-gradient"),
+          "Os textos devem esmaecer nas bordas.");
+        const labels = labelTrack.querySelectorAll(".polo-label-copy");
+        assert(labels[0].textContent.includes("Gerenciador de camadas") &&
+          labels[0].textContent.includes("Imagens de satélite · Dados orbitais · Camadas") &&
+          labels[1].textContent.includes("Explore o território"), "Textos dos painéis estão incorretos.");
+
+        const touch = (target, x, y) => new win.Touch({ identifier: 1, target, clientX: x, clientY: y });
+        const dispatch = (target, type, x, y) => {
+          const point = touch(target, x, y);
+          target.dispatchEvent(new win.TouchEvent(type, {
+            bubbles: true, cancelable: true,
+            touches: type === "touchend" ? [] : [point], changedTouches: [point],
+          }));
+        };
+        const swipe = (target, x, y, endX, endY) => {
+          dispatch(target, "touchstart", x, y);
+          dispatch(target, "touchmove", endX, endY);
+          dispatch(target, "touchend", endX, endY);
+        };
+
+        const invitePosition = invite.getBoundingClientRect();
+        dispatch(invite, "touchstart", 30, 30);
+        dispatch(invite, "touchmove", 130, 30);
+        assert(track.classList.contains("is-dragging") && track.style.transform !== "",
+          "O painel deve acompanhar o dedo antes de soltar.");
+        const panelProgress = new win.DOMMatrix(win.getComputedStyle(track).transform).m41 / viewport.clientWidth;
+        const labelProgress = new win.DOMMatrix(win.getComputedStyle(labelTrack).transform).m41 / labelTrack.clientWidth;
+        assert(Math.abs(panelProgress - labelProgress) < 0.01,
+          "Os textos devem deslizar junto com o painel.");
+        assert(invite.getBoundingClientRect().left === invitePosition.left,
+          "O convite não deve acompanhar o deslocamento lateral.");
+        dispatch(invite, "touchend", 130, 30);
+        assert(!layers.inert && territory.inert, "Deslizar à direita deve abrir camadas.");
+        assert(labelTrack.classList.contains("is-layers"), "O convite deve identificar o painel de camadas.");
+        const analysisCard = doc.querySelector('.layer-card[data-layer-id="territorial"]');
+        const analysisRange = analysisCard.querySelector(".layer-opacity");
+        const analysisToggle = analysisCard.querySelector(".layer-visibility");
+        const analysisPanes = ["fire", "anomaly", "thermal"].map((name) => doc.querySelector(`.leaflet-${name}-pane`));
+        const boundaryPane = doc.querySelector(".leaflet-territory-pane");
+        assert(!analysisCard.querySelector(".layer-remove"), "A análise territorial não deve poder ser removida.");
+        analysisRange.value = "40";
+        analysisRange.dispatchEvent(new win.Event("input", { bubbles: true }));
+        assert(analysisPanes.every((pane) => pane.style.opacity === "0.4") && boundaryPane.style.opacity === "",
+          "A opacidade deve afetar as análises, não os limites territoriais.");
+        analysisToggle.click();
+        for (const mode of ["anomaly", "thermal", "fires"]) {
+          doc.getElementById(`mode-${mode}`).click();
+          assert(analysisPanes.every((pane) => pane.style.visibility === "hidden") &&
+            boundaryPane.style.visibility !== "hidden" && analysisToggle.getAttribute("aria-pressed") === "false",
+          "Trocar de análise deve preservar a visibilidade sem ocultar os limites.");
+        }
+        analysisToggle.click();
+        assert(analysisPanes.every((pane) => pane.style.visibility === "" && pane.style.opacity === "0.4"),
+          "Mostrar a análise deve preservar a opacidade após trocar de modo.");
+        analysisRange.value = "100";
+        analysisRange.dispatchEvent(new win.Event("input", { bubbles: true }));
+        const temporalProbe = doc.createElement("div");
+        temporalProbe.className = "layer-temporal";
+        layers.append(temporalProbe);
+        swipe(temporalProbe, 200, 30, 80, 30);
+        assert(!layers.inert, "Gestos nos controles temporais não devem trocar de painel.");
+        temporalProbe.remove();
+        const trackProbe = doc.createElement("div");
+        trackProbe.className = "layer-track";
+        trackProbe.innerHTML = '<div class="layer-track-main"></div><button class="layers-icon-button layer-remove">×</button>';
+        doc.getElementById("layers-list").append(trackProbe);
+        const trackMainRect = trackProbe.querySelector(".layer-track-main").getBoundingClientRect();
+        const removeRect = trackProbe.querySelector(".layer-remove").getBoundingClientRect();
+        assert(Math.abs(trackMainRect.top - removeRect.top) < 0.1 &&
+          Math.abs(trackMainRect.bottom - removeRect.bottom) < 0.1,
+        "No celular, a aba de remoção deve preencher toda a altura da barra.");
+        trackProbe.remove();
+        const catalog = doc.getElementById("layers-catalog");
+        const addLayer = doc.getElementById("layers-add");
+        await waitFor(() => !addLayer.disabled);
+        addLayer.click();
+        assert(!catalog.hidden && catalog.parentElement === layers &&
+          addLayer.getAttribute("aria-expanded") === "true" &&
+          doc.activeElement !== doc.getElementById("layers-search"),
+        "No celular, o catálogo deve flutuar no gerenciador sem abrir o teclado.");
+        doc.getElementById("layers-catalog-close").click();
+        assert(catalog.hidden && addLayer.getAttribute("aria-expanded") === "false",
+          "O X deve fechar o catálogo no celular.");
+        addLayer.click();
+        doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"]').click();
+        await waitFor(() => doc.querySelector('.layer-card[data-layer-id="sentinel2"]'));
+        const sentinelCard = doc.querySelector('.layer-card[data-layer-id="sentinel2"]');
+        const sentinelStatus = doc.getElementById("sentinel-map-status");
+        assert(!sentinelStatus.hidden && sentinelStatus.textContent.includes("fora da escala") &&
+          !doc.querySelector(".goes-temporal"),
+        "A Sentinel deve avisar sobre a escala e permanecer independente do player.");
+        sentinelCard.querySelector(".layer-visibility").click();
+        assert(sentinelStatus.hidden, "Ocultar a Sentinel deve retirar o aviso do mapa.");
+        sentinelCard.querySelector(".layer-visibility").click();
+        assert(!sentinelStatus.hidden, "Religar a Sentinel deve restaurar o aviso de escala.");
+        sentinelCard.querySelector(".layer-remove").click();
+        assert(sentinelStatus.hidden && !doc.querySelector('.layer-card[data-layer-id="sentinel2"]'),
+          "Remover a Sentinel deve limpar a camada e o aviso.");
+        doc.getElementById("layers-catalog-close").click();
+        invite.click();
+        assert(!territory.inert && layers.inert, "O convite deve abrir o painel territorial.");
+        swipe(invite, 30, 30, 150, 30);
+        swipe(layers, 200, 30, 80, 30);
+        assert(!territory.inert && layers.inert, "Deslizar à esquerda deve voltar ao território.");
+        assert(!labelTrack.classList.contains("is-layers"),
+          "O convite territorial deve acompanhar o retorno.");
+        dispatch(territory, "touchstart", 200, 30);
+        dispatch(territory, "touchmove", 80, 30);
+        assert(track.classList.contains("is-reversed") &&
+          new win.DOMMatrix(win.getComputedStyle(track).transform).m41 < 0,
+        "Ao deslizar à esquerda, o território deve acompanhar o movimento.");
+        const reversePanelProgress = new win.DOMMatrix(win.getComputedStyle(track).transform).m41 / viewport.clientWidth;
+        const reverseLabelProgress = new win.DOMMatrix(win.getComputedStyle(labelTrack).transform).m41 / labelTrack.clientWidth;
+        assert(Math.abs(reversePanelProgress - reverseLabelProgress) < 0.01,
+          "Os textos devem acompanhar o movimento no sentido inverso.");
+        dispatch(territory, "touchend", 80, 30);
+        assert(!layers.inert, "Deslizar à esquerda também deve abrir camadas.");
+        swipe(layers, 30, 30, 150, 30);
+        assert(!territory.inert, "Deslizar à direita também deve voltar ao território.");
+        swipe(territory, 30, 30, 65, 30);
+        assert(!territory.inert, "Um deslize curto não deve trocar o painel.");
+        swipe(territory, 30, 30, 40, 180);
+        assert(!territory.inert, "Um gesto vertical não deve trocar o painel.");
+
+        const scroll = doc.createElement("div");
+        const wide = doc.createElement("div");
+        scroll.style.cssText = "width:100px; overflow-x:auto";
+        wide.style.cssText = "width:500px; height:20px";
+        scroll.append(wide);
+        territory.append(scroll);
+        swipe(wide, 30, 30, 150, 30);
+        assert(!territory.inert, "Rolagem horizontal interna não deve trocar o painel.");
+        scroll.remove();
+
+        viewport.focus();
+        viewport.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        assert(!layers.inert, "A seta direita deve abrir camadas.");
+        viewport.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        assert(!territory.inert, "A mesma seta também deve permitir voltar.");
+        viewport.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+        assert(!layers.inert, "A seta esquerda deve abrir camadas.");
+        frame.style.width = "1200px";
+        await waitFor(() => layers.parentElement.id === "layers-drawer");
+        assert(!territory.inert && layers.inert, "Desktop deve restaurar o drawer fechado.");
+        assert(win.getComputedStyle(layersEyebrow).display !== "none" &&
+          win.getComputedStyle(layersEyebrow.querySelector(".eyebrow-line")).display !== "none",
+        "O título e a linha devem permanecer visíveis no desktop.");
+        assert(win.getComputedStyle(doc.getElementById("reference-clock")).display !== "none",
+          "O relógio deve permanecer visível no desktop.");
+        const map = doc.getElementById("map");
+        const toggle = doc.getElementById("layers-toggle");
+        const drawer = doc.getElementById("layers-drawer");
+        const closedWidth = map.getBoundingClientRect().width;
+        const buttonRect = toggle.getBoundingClientRect();
+        const mapRect = map.getBoundingClientRect();
+        const colorProbe = doc.createElement("span");
+        doc.body.append(colorProbe);
+        const selectedMode = doc.querySelector(".view-modes button.active");
+        assert(win.getComputedStyle(toggle).backgroundColor === win.getComputedStyle(selectedMode).backgroundColor &&
+          win.getComputedStyle(doc.getElementById("layers-add")).backgroundColor === win.getComputedStyle(selectedMode).backgroundColor,
+        "Os controles do gerenciador devem usar o mesmo vermelho do painel territorial.");
+        assert(buttonRect.width === 44 && buttonRect.height === 44 &&
+          win.getComputedStyle(toggle).borderRadius === "50%" &&
+          Math.abs(buttonRect.top + buttonRect.height / 2 - (mapRect.top + mapRect.height / 2)) < 1,
+        "O botão desktop deve ser circular e centralizado na altura do mapa.");
+        toggle.click();
+        await waitFor(() => Math.abs(map.getBoundingClientRect().width -
+          (closedWidth - drawer.getBoundingClientRect().width)) < 2);
+        assert(!layers.inert && toggle.getAttribute("aria-expanded") === "true" &&
+          win.getComputedStyle(toggle.querySelector(".layers-open-icon")).display === "none" &&
+          win.getComputedStyle(toggle.querySelector(".layers-close-icon")).display !== "none",
+        "Abrir deve reduzir o mapa e exibir o ícone de ocultar.");
+        colorProbe.style.color = "var(--bg-elevated)";
+        assert(win.getComputedStyle(toggle).backgroundColor === win.getComputedStyle(colorProbe).color,
+          "O botão aberto deve manter o fundo neutro.");
+        colorProbe.remove();
+        assert(Math.abs(toggle.getBoundingClientRect().left - map.getBoundingClientRect().left - 12) < 2,
+          "O botão deve permanecer acessível junto à borda do mapa.");
+        toggle.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await waitFor(() => Math.abs(map.getBoundingClientRect().width - closedWidth) < 2);
+        assert(layers.inert && toggle.getAttribute("aria-expanded") === "false",
+          "Escape deve fechar o painel e restaurar a largura do mapa.");
+        toggle.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        await waitFor(() => toggle.getAttribute("aria-expanded") === "true" &&
+          Math.abs(map.getBoundingClientRect().width - (closedWidth - drawer.getBoundingClientRect().width)) < 2);
+        const previousWidth = drawer.getBoundingClientRect().width;
+        toggle.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+        await waitFor(() => Math.abs(drawer.getBoundingClientRect().width - (previousWidth - 40)) < 2);
+        assert(!layers.inert, "As setas devem ajustar a largura sem fechar o painel.");
+        toggle.click();
+        await waitFor(() => Math.abs(map.getBoundingClientRect().width - closedWidth) < 2);
+        const capture = toggle.setPointerCapture;
+        toggle.setPointerCapture = () => {};
+        const pointer = (type, x) => toggle.dispatchEvent(new win.PointerEvent(type, {
+          bubbles: true, pointerId: 7, isPrimary: true, button: 0, clientX: x,
+        }));
+        let start = toggle.getBoundingClientRect().left + 22;
+        pointer("pointerdown", start);
+        pointer("pointermove", start + 320);
+        assert(Math.abs(drawer.getBoundingClientRect().width - 320) < 2 &&
+          Math.abs(map.getBoundingClientRect().width - (closedWidth - 320)) < 2,
+        "O painel e o mapa devem acompanhar o arraste.");
+        pointer("pointerup", start + 320);
+        toggle.click();
+        assert(toggle.getAttribute("aria-expanded") === "true",
+          "O clique gerado pelo fim do arraste não deve fechar o painel.");
+        await new Promise((resolve) => win.setTimeout(resolve, 0));
+        start = toggle.getBoundingClientRect().left + 22;
+        pointer("pointerdown", start);
+        pointer("pointermove", start + 80);
+        pointer("pointercancel", start + 80);
+        assert(toggle.getAttribute("aria-expanded") === "true" &&
+          Math.abs(drawer.getBoundingClientRect().width - 320) < 2,
+        "Cancelar um arraste deve restaurar a largura anterior.");
+        pointer("pointerdown", start);
+        pointer("pointermove", start - 300);
+        pointer("pointerup", start - 300);
+        toggle.click();
+        assert(toggle.getAttribute("aria-expanded") === "false",
+          "Arrastar até o início deve fechar o painel sem reabri-lo.");
+        toggle.setPointerCapture = capture;
+        await new Promise((resolve) => win.setTimeout(resolve, 0));
+        frame.style.width = "801px";
+        await waitFor(() => Math.abs(map.getBoundingClientRect().width - 411) < 2);
+        toggle.click();
+        await waitFor(() => Math.abs(map.getBoundingClientRect().width - 120) < 2);
+        const legend = doc.querySelector(".fire-legend");
+        const narrowButton = toggle.getBoundingClientRect();
+        const narrowLegend = doc.getElementById("fire-map-legend").getBoundingClientRect();
+        assert(legend.scrollWidth > legend.clientWidth && win.getComputedStyle(legend).overflowX === "auto" &&
+          narrowLegend.top > narrowButton.bottom,
+        "No desktop estreito, a legenda deve permitir rolagem sem cobrir o botão.");
+        assert(win.getComputedStyle(doc.querySelector(".map-heading")).display === "none",
+          "O título não deve sobrepor os controles no mapa estreito.");
+        frame.style.width = "390px";
+        await waitFor(() => layers.parentElement === track);
+        assert(!territory.inert && layers.inert, "O retorno ao celular deve restaurar o território.");
+        result.textContent = "PASS";
+      } catch (error) {
+        result.textContent = `FAIL: ${error.message}`;
+        console.error(error);
+      }
+    }, { once: true });
+    frame.src = "../index.html";
+  </script>
+</body>
+</html>

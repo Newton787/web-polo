@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO layers manager tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <aside id="layers-panel">
+    <button id="layers-add" disabled aria-expanded="false">Adicionar camada</button>
+    <div id="layers-list"></div>
+    <p id="layers-status"></p>
+    <section id="layers-catalog" hidden>
+      <button id="layers-catalog-close">Fechar</button>
+      <input id="layers-search">
+      <p id="layers-catalog-status"></p>
+      <div id="layers-catalog-items"></div>
+      <p id="layers-search-empty" hidden></p>
+    </section>
+  </aside>
+  <script type="module">
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=24";
+    import { createTemporalLayerControls } from "../assets/js/temporal-layer-controls.js?v=1";
+    import { getTimeZone, setTimeZone } from "../assets/js/time-zone.js";
+
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const waitFor = async (condition) => {
+      const deadline = Date.now() + 5000;
+      while (!condition()) {
+        if (Date.now() > deadline) throw new Error("Tempo esgotado.");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    const selected = new Set();
+    const panes = new Map();
+    const map = {
+      createPane(name) {
+        const pane = document.createElement("div");
+        panes.set(name, pane);
+        return pane;
+      },
+      removeLayer(layer) { selected.delete(layer); },
+    };
+    const L = {
+      geoJSON(data, options) {
+        return {
+          options,
+          style: {},
+          setStyle(style) {
+            if (typeof style === "function") this.featureStyles = data.features.map(style);
+            else Object.assign(this.style, style);
+          },
+          addTo() { selected.add(this); return this; },
+        };
+      },
+    };
+    const base = { opacity: 1, setOpacity(value) { this.opacity = value; }, addTo() { selected.add(this); } };
+    const territorial = { opacity: 1, visible: true, setOpacity(value) { this.opacity = value; }, setVisible(value) { this.visible = value; } };
+    selected.add(base);
+    const calls = new Map();
+    window.fetch = async (url) => {
+      calls.set(url, (calls.get(url) || 0) + 1);
+      if (url.includes("municipios") && calls.get(url) === 1) return { ok: false, status: 503 };
+      if (url.includes("territorios_focos")) return {
+        ok: true,
+        json: async () => ({ ucs: [
+          { id: "1", esfera: "Federal" }, { id: "2", esfera: "Estadual" }, { id: "3", esfera: "Municipal" },
+        ] }),
+      };
+      const ids = url.includes("limites_ucs") ? ["1", "2", "3"] : ["1"];
+      return {
+        ok: true,
+        json: async () => ({ type: "FeatureCollection", features: ids.map((id) =>
+          ({ type: "Feature", geometry: { type: "Polygon", coordinates: [] }, properties: { area_id: id } })) }),
+      };
+    };
+    const item = (id) => document.querySelector(`.layers-catalog-item[data-layer-id="${id}"]`);
+    const card = (id) => document.querySelector(`.layer-card[data-layer-id="${id}"]`);
+    const order = () => [...document.querySelectorAll(".layer-card")].map((element) => element.dataset.layerId).join(",");
+
+    try {
+      initLayersManager(map, L, [base], territorial);
+      const territorialCard = card("territorial");
+      const territorialRange = territorialCard.querySelector("input");
+      const territorialVisibility = territorialCard.querySelector(".layer-visibility");
+      assert(!territorialCard.querySelector(".layer-remove, .layer-drag-handle") &&
+        territorialCard.querySelector(".layer-card-title").textContent === "Inteligência territorial",
+      "A análise territorial deve estar sempre presente e não pode ser removida.");
+      territorialRange.value = "45";
+      territorialRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(territorial.opacity === 0.45 && territorial.visible, "A opacidade deve esmaecer a análise territorial.");
+      territorialVisibility.click();
+      assert(!territorial.visible && territorial.opacity === 0.45, "Ocultar deve preservar a opacidade da análise.");
+      territorialVisibility.click();
+      assert(territorial.visible && territorial.opacity === 0.45, "Mostrar deve preservar a opacidade da análise.");
+      territorialRange.value = "0";
+      territorialRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(!territorial.visible && territorial.opacity === 0, "Opacidade zero deve ocultar a análise.");
+      territorialVisibility.click();
+      assert(territorial.visible && territorial.opacity === 0.45 && territorialRange.value === "45",
+        "Religar deve restaurar a última opacidade.");
+      document.getElementById("layers-add").click();
+      assert(!document.getElementById("layers-catalog").hidden, "O catálogo deve abrir.");
+      const group = (id) => document.querySelector(`#layers-catalog-items details[data-category="${id}"]`);
+      assert(group("vector").querySelector('[data-layer-id="tis"]') &&
+        group("nrt").querySelector('[data-layer-id="goes19-geocolor"]') &&
+        group("satellite").querySelector('[data-layer-id="sentinel2"]'),
+      "O catálogo deve separar camadas vetoriais, imagens NRT e imagens de satélite.");
+      group("satellite").open = false;
+      item("tis").click();
+      await waitFor(() => card("tis"));
+      assert(!document.getElementById("layers-catalog").hidden && item("tis").disabled,
+        "Adicionar deve manter o catálogo aberto e impedir duplicatas.");
+      item("ucs").click();
+      await waitFor(() => card("ucs"));
+      assert(card("ucs").querySelector(".layer-swatch").classList.contains("is-composite") &&
+        !card("tis").querySelector(".layer-swatch").classList.contains("is-composite"),
+      "Somente a camada com legenda composta deve usar o ícone de quadrados sobrepostos.");
+      const tiInfoButton = card("tis").querySelector(".layer-swatch");
+      tiInfoButton.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5, isPrimary: true, button: 0, bubbles: true }));
+      tiInfoButton.click();
+      assert(tiInfoButton.getAttribute("aria-expanded") === "true" &&
+        !card("tis").querySelector(".layer-description").hidden &&
+        card("tis").querySelector(".layer-description").textContent.includes("terras indígenas") &&
+        card("tis").querySelector("input").value === "100",
+      "Tocar na legenda deve abrir a descrição sem alterar a opacidade.");
+      const ucInfoButton = card("ucs").querySelector(".layer-swatch");
+      ucInfoButton.click();
+      assert(!card("ucs").querySelector(".layer-description").hidden &&
+        card("ucs").querySelectorAll(".layer-sphere").length === 3,
+      "A legenda composta deve abrir sua descrição e preservar os controles das esferas.");
+      ucInfoButton.click();
+      assert(card("ucs").querySelector(".layer-description").hidden &&
+        !card("ucs").querySelector(".layer-info").hidden,
+      "Fechar a descrição composta deve manter os controles das esferas.");
+      const baseInfoButton = card("basemap").querySelector(".layer-swatch");
+      baseInfoButton.click();
+      assert(!card("basemap").querySelector(".layer-description").hidden,
+        "A base cartográfica também deve ter uma descrição acessível pela legenda.");
+      baseInfoButton.click();
+      assert(order() === "territorial,ucs,tis,basemap" &&
+        Number(panes.get("reference-ucs").style.zIndex) > Number(panes.get("reference-tis").style.zIndex),
+      "A ordem da lista deve corresponder à ordem no mapa.");
+      card("tis").querySelector(".layer-drag-handle")
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+      assert(order() === "territorial,tis,ucs,basemap" &&
+        Number(panes.get("reference-tis").style.zIndex) > Number(panes.get("reference-ucs").style.zIndex),
+      "Reordenar deve atualizar o mapa.");
+
+      const range = card("tis").querySelector("input");
+      range.value = "35";
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+      const tiLayer = [...selected].find((layer) => layer.options?.pane === "reference-tis");
+      assert(tiLayer.style.opacity === 0.35 && tiLayer.style.fillOpacity === 0.35 * 0.12,
+        "A opacidade deve ser aplicada aos limites.");
+      const bar = card("tis").querySelector(".layer-track-main");
+      assert(bar.style.getPropertyValue("--layer-opacity") === "35%",
+        "A barra visual deve acompanhar a opacidade.");
+      bar.setPointerCapture = () => {};
+      const rect = bar.getBoundingClientRect();
+      const visibility = card("tis").querySelector('[data-action="visibility"]');
+      const buttonRect = visibility.getBoundingClientRect();
+      const swatchRect = card("tis").querySelector(".layer-swatch-mark").getBoundingClientRect();
+      const start = (swatchRect.right + buttonRect.left + buttonRect.width / 2) / 2;
+      const point = (fraction) => start + (rect.right - start) * fraction;
+      bar.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7, isPrimary: true, button: 0, clientX: point(0.25), bubbles: true }));
+      bar.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, isPrimary: true, button: 0, clientX: point(0.25), bubbles: true }));
+      assert(range.value === "25" && tiLayer.style.opacity === 0.25,
+        "Tocar na barra deve ajustar diretamente a opacidade.");
+      bar.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 8, isPrimary: true, button: 0, clientX: point(0.5), bubbles: true }));
+      bar.dispatchEvent(new PointerEvent("pointermove", { pointerId: 8, isPrimary: true, button: 0, clientX: buttonRect.left + buttonRect.width / 2, bubbles: true }));
+      assert(Number(range.value) > 0 && selected.has(tiLayer) && visibility.getAttribute("aria-pressed") === "true",
+        "A camada deve continuar ligada enquanto a barra toca o marcador.");
+      bar.dispatchEvent(new PointerEvent("pointermove", { pointerId: 8, isPrimary: true, button: 0, clientX: start + 0.1, bubbles: true }));
+      assert(range.value === "1" && selected.has(tiLayer),
+        "A opacidade não deve zerar antes do ponto entre a legenda e o marcador.");
+      bar.dispatchEvent(new PointerEvent("pointermove", { pointerId: 8, isPrimary: true, button: 0, clientX: start, bubbles: true }));
+      assert(range.value === "0" && tiLayer.style.opacity === 0 && !selected.has(tiLayer) &&
+        visibility.getAttribute("aria-pressed") === "false",
+      "No ponto entre a legenda e o marcador, a opacidade deve zerar e a camada ficar oculta.");
+      bar.dispatchEvent(new PointerEvent("pointermove", { pointerId: 8, isPrimary: true, button: 0, clientX: point(0.5), bubbles: true }));
+      bar.dispatchEvent(new PointerEvent("pointerup", { pointerId: 8, isPrimary: true, button: 0, clientX: point(0.5), bubbles: true }));
+      assert(range.value === "50" && tiLayer.style.opacity === 0.5 && selected.has(tiLayer) &&
+        visibility.getAttribute("aria-pressed") === "true",
+      "Aumentar a opacidade deve voltar a mostrar a camada.");
+      range.value = "0";
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+      visibility.click();
+      assert(range.value === "50" && selected.has(tiLayer) && tiLayer.style.opacity === 0.5,
+        "Religar pelo botão deve restaurar a opacidade anterior ao zero.");
+      visibility.click();
+      assert(!selected.has(tiLayer), "Ocultar deve retirar a camada do mapa.");
+      visibility.click();
+      assert(selected.has(tiLayer) && tiLayer.style.opacity === 0.5,
+        "Mostrar deve restaurar a camada e sua opacidade.");
+      const ucLayer = [...selected].find((layer) => layer.options?.pane === "reference-ucs");
+      const federal = [...card("ucs").querySelectorAll(".layer-sphere")].find((button) => button.textContent === "Federal");
+      federal.click();
+      assert(federal.getAttribute("aria-pressed") === "false" &&
+        ucLayer.featureStyles[0].opacity === 0 && ucLayer.featureStyles[1].opacity === 1 &&
+        ucLayer.featureStyles[2].opacity === 1,
+      "Desligar uma esfera deve ocultar somente seus limites.");
+      federal.click();
+      assert(ucLayer.featureStyles.every((style) => style.opacity === 1),
+        "Religar a esfera deve restaurar seus limites.");
+      const baseRange = card("basemap").querySelector("input");
+      baseRange.value = "60";
+      baseRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(base.opacity === 0.6, "A opacidade da base deve ser aplicada.");
+      baseRange.value = "0";
+      baseRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(!selected.has(base) && card("basemap").querySelector(".layer-visibility").getAttribute("aria-pressed") === "false",
+        "A base também deve ficar oculta ao zerar a opacidade.");
+      card("basemap").querySelector(".layer-visibility").click();
+      assert(selected.has(base) && baseRange.value === "60" && base.opacity === 0.6,
+        "Religar a base deve restaurar sua opacidade.");
+
+      const search = document.getElementById("layers-search");
+      search.value = "sentinel";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(group("satellite").open && !group("satellite").hidden && group("vector").hidden && item("sentinel2"),
+        "A busca deve abrir a categoria correspondente e ocultar as demais.");
+      search.value = "";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(!group("satellite").open && !group("vector").hidden,
+        "Limpar a busca deve restaurar o estado anterior das categorias.");
+      group("satellite").open = true;
+      search.value = "indigenas";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(item("tis") && !item("municipios"), "A busca deve ignorar acentos.");
+      search.value = "municipais";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      item("municipios").click();
+      await waitFor(() => document.getElementById("layers-status").classList.contains("error"));
+      assert(!document.getElementById("layers-catalog").hidden &&
+        document.getElementById("layers-catalog-status").textContent.includes("503") && !item("municipios").disabled,
+      "Erros devem ficar visíveis no catálogo e permitir nova tentativa.");
+      item("municipios").click();
+      await waitFor(() => card("municipios"));
+      assert(card("tis").querySelector(".layer-swatch").getAttribute("aria-expanded") === "true" &&
+        !card("tis").querySelector(".layer-description").hidden &&
+        card("municipios").querySelector(".layer-description").textContent.includes("Limites municipais"),
+      "Adicionar outra camada deve preservar descrições abertas e incluir a descrição dos municípios.");
+      card("tis").querySelector('button[aria-label^="Remover"]').click();
+      search.value = "";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      item("tis").click();
+      await waitFor(() => card("tis"));
+      assert(calls.get("./data/live/limites_tis.geojson") === 1,
+        "Adicionar novamente deve reutilizar os dados carregados.");
+      document.getElementById("layers-catalog-close").click();
+      assert(document.getElementById("layers-catalog").hidden &&
+        document.getElementById("layers-add").getAttribute("aria-expanded") === "false",
+      "O X deve fechar o catálogo.");
+
+      const startTime = Date.UTC(2026, 0, 1);
+      const frames = [0, 5, 12, 25, 90].map((minutes) => ({ timestamp: startTime + minutes * 60_000 }));
+      const shown = [];
+      const controls = createTemporalLayerControls({ frames, onFrameChange: (frame) => shown.push(frame.timestamp) });
+      card("ucs").append(controls.element);
+      const temporal = controls.element;
+      const temporalButton = (label) => temporal.querySelector(`button[aria-label="${label}"]`);
+      const waitFrame = (frame) => waitFor(() => shown.at(-1) === frame.timestamp &&
+        temporal.querySelector(".layer-temporal-status").textContent === "");
+      await waitFor(() => shown.length === 1 && !temporalButton("Reproduzir").disabled);
+      temporalButton("Avançar um intervalo").click();
+      await waitFrame(frames[2]);
+      temporalButton("Voltar um intervalo").click();
+      await waitFrame(frames[0]);
+      const timeline = temporal.querySelector(".layer-temporal-slider");
+      timeline.value = String(startTime + 8 * 60_000);
+      timeline.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFrame(frames[1]);
+      const amount = temporal.querySelector('input[type="number"]');
+      const unit = temporal.querySelector("select");
+      amount.value = "1";
+      amount.dispatchEvent(new Event("change", { bubbles: true }));
+      unit.value = "horas";
+      unit.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(temporal.querySelector("summary").textContent === "1 HORA", "O intervalo deve atualizar o rótulo.");
+      temporalButton("Avançar um intervalo").click();
+      await waitFrame(frames[4]);
+      assert(temporalButton("Avançar um intervalo").disabled, "O último quadro deve limitar o avanço.");
+      temporalButton("Repetir reprodução").click();
+      assert(temporalButton("Repetir reprodução").getAttribute("aria-pressed") === "true",
+        "A repetição deve mostrar seu estado.");
+      temporalButton("Reproduzir").click();
+      await waitFrame(frames[0]);
+      assert(temporalButton("Pausar"), "A repetição deve continuar em reprodução após reiniciar.");
+      temporalButton("Pausar").click();
+      assert(temporalButton("Reproduzir"), "A reprodução deve poder ser pausada.");
+      temporalButton("Repetir reprodução").click();
+      unit.value = "dias";
+      unit.dispatchEvent(new Event("change", { bubbles: true }));
+      temporalButton("Reproduzir").click();
+      await waitFor(() => shown.at(-1) === frames[4].timestamp && temporalButton("Reproduzir"));
+      amount.value = "61";
+      amount.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(temporal.querySelector(".layer-temporal-status").textContent.includes("1 e 60") &&
+        temporalButton("Reproduzir").disabled,
+        "Intervalos inválidos devem ser informados.");
+      amount.value = "1";
+      amount.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(!temporalButton("Reproduzir").disabled, "Corrigir o intervalo deve liberar a reprodução.");
+      const oldZone = getTimeZone();
+      setTimeZone("UTC");
+      assert(timeline.getAttribute("aria-valuetext").includes("UTC"), "A régua deve identificar o fuso selecionado.");
+      setTimeZone(oldZone);
+      controls.destroy();
+      assert(!temporal.isConnected, "Remover o controle deve removê-lo do painel.");
+
+      const empty = createTemporalLayerControls({ frames: [], onFrameChange: () => { throw new Error("Quadro inexistente."); } });
+      assert(empty.element.querySelector(".layer-temporal-status").textContent.includes("Nenhum quadro") &&
+        empty.element.querySelector(".layer-temporal-slider").disabled,
+      "Sem quadros reais, o controle deve informar a indisponibilidade.");
+      empty.destroy();
+      let invalidRejected = false;
+      try { createTemporalLayerControls({ frames: [frames[1], frames[0]], onFrameChange: () => {} }); }
+      catch (error) { invalidRejected = error instanceof TypeError; }
+      assert(invalidRejected, "Quadros fora de ordem devem ser rejeitados.");
+
+      let attempts = 0;
+      const retryControls = createTemporalLayerControls({
+        frames, onFrameChange: () => { attempts++; if (attempts === 1) throw new Error("Falha simulada"); },
+      });
+      await waitFor(() => !retryControls.element.querySelector(".layer-temporal-retry").hidden);
+      assert(retryControls.element.querySelector(".layer-temporal-status").textContent.includes("Não foi possível"),
+        "Uma falha de quadro deve ser informada.");
+      retryControls.element.querySelector(".layer-temporal-retry").click();
+      await waitFor(() => attempts === 2 && retryControls.element.querySelector(".layer-temporal-retry").hidden);
+      retryControls.destroy();
+
+      const pendingFrames = [];
+      const releases = [];
+      const pendingControls = createTemporalLayerControls({
+        frames, onFrameChange: (frame) => {
+          pendingFrames.push(frame.timestamp);
+          return new Promise((resolve) => releases.push(resolve));
+        },
+      });
+      const pendingSlider = pendingControls.element.querySelector(".layer-temporal-slider");
+      pendingSlider.value = String(frames[3].timestamp);
+      pendingSlider.dispatchEvent(new Event("input", { bubbles: true }));
+      pendingSlider.value = String(frames[2].timestamp);
+      pendingSlider.dispatchEvent(new Event("input", { bubbles: true }));
+      releases.shift()();
+      await waitFor(() => pendingFrames.length === 2);
+      assert(pendingFrames[1] === frames[2].timestamp, "A régua deve aplicar o último quadro solicitado durante o carregamento.");
+      releases.shift()();
+      pendingControls.destroy();
+      let aborted = false;
+      const abortControls = createTemporalLayerControls({
+        frames, onFrameChange: (frame, index, signal) => new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => { aborted = true; reject(new DOMException("Cancelado", "AbortError")); });
+        }),
+      });
+      abortControls.destroy();
+      assert(aborted, "Remover o controle deve cancelar o carregamento pendente.");
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>
