@@ -90,9 +90,11 @@ export function initOperationalFires(map, L) {
     note: $("trend-24h-note"), valuesContainer: trendValues,
   });
   const bandButton = $("fires-band-only");
+  const fireStyles = getComputedStyle(document.documentElement);
   const colors = Object.fromEntries(FIRE_AGE_BANDS.map(({ key }) => [
-    key, getComputedStyle(document.documentElement).getPropertyValue(`--fire-${key}`).trim(),
+    key, fireStyles.getPropertyValue(`--fire-${key}`).trim(),
   ]));
+  const oldestFireOpacity = Number(fireStyles.getPropertyValue("--fire-90d-opacity").trim());
   const boundaryPane = map.createPane("territoryPane");
   boundaryPane.style.zIndex = "450";
   const firePane = map.createPane("firePane");
@@ -179,12 +181,12 @@ export function initOperationalFires(map, L) {
       const context = this.canvas.getContext("2d");
       context.setTransform(scale, 0, 0, scale, 0, 0);
       const bounds = this.map.getBounds().pad(0.02);
-      context.globalAlpha = 0.85;
       for (const entry of selectedEntries) {
         if (!visibleBands.has(entry.band) || !bounds.contains([entry.lat, entry.lon])) continue;
         const point = this.map.latLngToContainerPoint([entry.lat, entry.lon]);
         context.beginPath();
         context.arc(point.x, point.y, 3, 0, Math.PI * 2);
+        context.globalAlpha = entry.band === "90d" ? oldestFireOpacity : 0.85;
         context.fillStyle = colors[entry.band];
         context.fill();
       }

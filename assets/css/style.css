@@ -46,14 +46,15 @@
   --chart-purple: #a78bfa;
   --chart-pink: #f472b6;
   --territory-bar: #be5a5e;
-  --fire-6h: #ff5252;
-  --fire-12h: #f97316;
-  --fire-24h: #fbbf24;
-  --fire-3d: #34d399;
-  --fire-7d: #22d3ee;
-  --fire-15d: #38bdf8;
-  --fire-30d: #a78bfa;
-  --fire-90d: #f472b6;
+  --fire-6h: #ff3b30;
+  --fire-12h: #ff7a00;
+  --fire-24h: #facc15;
+  --fire-3d: #d97706;
+  --fire-7d: #38bdf8;
+  --fire-15d: #3b82f6;
+  --fire-30d: #475569;
+  --fire-90d: #334155;
+  --fire-90d-opacity: .65;
   --anomaly-lower: #3a83a8;
   --anomaly-below: #8ac0d1;
   --anomaly-equal: #a7b3a5;
@@ -150,6 +151,7 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .layer-sphere { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); cursor: pointer; font-size: 11px; }
 .layer-sphere[aria-pressed="false"] { color: var(--text-secondary); }
 .layer-sphere-mark { flex: none; width: 12px; height: 12px; border: 1px solid var(--sphere-color); border-radius: 2px; background: var(--sphere-color); }
+.layer-sphere[data-category-id="90d"] .layer-sphere-mark { opacity: var(--fire-90d-opacity); }
 .layer-sphere[aria-pressed="false"] .layer-sphere-mark { background: transparent; }
 .layer-temporal { container-type: inline-size; margin-top: -8px; padding: 14px 8px 8px; border: 1px solid var(--border-default); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); background: var(--bg-elevated); }
 .layer-temporal-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 2px; }
@@ -394,7 +396,7 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .age-7d { background: var(--fire-7d); }
 .age-15d { background: var(--fire-15d); }
 .age-30d { background: var(--fire-30d); }
-.age-90d { background: var(--fire-90d); }
+.age-90d { background: var(--fire-90d); opacity: var(--fire-90d-opacity); }
 .territory-breadcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; color: var(--text-secondary); font-size: 12px; scrollbar-width: thin; }
 .territory-breadcrumb[hidden] { display: none; }
 .territory-breadcrumb button { flex: none; border: 0; background: none; color: var(--text-primary); padding: 8px 4px; cursor: pointer; text-decoration: underline; white-space: nowrap; }

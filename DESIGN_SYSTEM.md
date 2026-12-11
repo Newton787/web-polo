@@ -18,6 +18,10 @@ Os tokens globais estão em `assets/css/style.css`, em `:root`:
 - `--chart-*`: séries de gráficos futuros, sem substituir paletas científicas.
 - A distribuição espacial usa as cores de `DISTRIBUTION_LEGEND` em
   `assets/js/grid.js`, compartilhadas com o gerenciador de camadas.
+- Os focos operacionais usam os tokens `--fire-*` por faixa de idade, também
+  nas legendas. A faixa de 30 a menos de 90 dias usa 65% de opacidade no mapa
+  e nos símbolos das legendas; os controles de opacidade da camada continuam
+  aplicados separadamente.
 - `--shadow-*`, `--radius-*`, `--transition-*` e `--focus-ring`: efeitos,
   dimensões e foco de teclado.
 - `--body`, `--display` e `--mono`: Inter, Space Grotesk e JetBrains Mono quando
