@@ -9,14 +9,14 @@
   <link rel="icon" href="./assets/img/polo-amazonia-icon.png?v=2" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=105">
+  <link rel="stylesheet" href="./assets/css/style.css?v=106">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=105"></script>
+  <script type="module" src="./assets/js/map.js?v=106"></script>
 </head>
 <body>
   <header class="topbar">
@@ -423,8 +423,30 @@
       </div>
       </div>
       </div>
-      <footer class="sidebar-footer"><span>POLO <b>·</b> PESQUISA E EDUCAÇÃO</span><a href="https://github.com/Newton787/web-polo" target="_blank" rel="noopener noreferrer">CÓDIGO ↗</a></footer>
+      <footer class="sidebar-footer">
+        <button type="button" id="creator-open" aria-haspopup="dialog">Desenvolvido por <strong>Newton C. Monteiro</strong> · Engenheiro Florestal &amp; Geotecnologias (newtongeo.com.br)</button>
+      </footer>
     </aside>
   </main>
+  <dialog id="creator-dialog" class="creator-dialog" aria-labelledby="creator-title">
+    <form method="dialog" class="creator-close-form">
+      <button type="submit" class="creator-close" aria-label="Fechar apresentação" autofocus>×</button>
+    </form>
+    <div class="creator-profile">
+      <img src="./assets/img/criador.png" alt="Newton C. Monteiro" width="560" height="487">
+      <strong>Newton C. Monteiro</strong>
+      <span>Engenheiro Florestal · Geotecnologias</span>
+      <span class="creator-profile-note">IPAM/MapBiomas · Criador do POLO Amazônia</span>
+    </div>
+    <div class="creator-content">
+      <span class="creator-eyebrow">POLO AMAZÔNIA · QUEM DESENVOLVEU</span>
+      <h2 id="creator-title">Sobre o criador</h2>
+      <p>Engenheiro Florestal, formado pela Universidade Federal do Amazonas – UFAM. Possui ampla experiência na área de Geotecnologias com ênfase em Sistemas de Informações Geográficas - SIG, processamento aerofotogramétrico, construção, desenvolvimento e operação de Aeronaves Remotamente Pilotadas - ARP/ DRONES para mapeamento de grandes áreas e elaboração de mapas.</p>
+      <p>Ao longo da minha trajetória na pesquisa aplicada e no monitoramento ambiental da Amazônia, desenvolvi soluções em código aberto — incluindo plugins para QGIS e rotinas automatizadas de geoprocessamento — para transformar dados brutos de satélites em informação clara e acionável.</p>
+      <p>O <strong>POLO Amazônia</strong> nasce dessa experiência com um objetivo direto: reunir, em uma interface rápida e acessível, detecções de focos de calor, anomalias térmicas em tempo quase real e dispersão de fumaça, apoiando pesquisadores, brigadistas, gestores públicos, jornalistas e qualquer pessoa interessada em acompanhar a dinâmica do fogo na Amazônia Legal.</p>
+      <p>Conheça outros projetos e ferramentas em:</p>
+      <a class="creator-link" href="https://www.newtongeo.com.br" target="_blank" rel="noopener noreferrer">newtongeo.com.br ↗</a>
+    </div>
+  </dialog>
 </body>
 </html>

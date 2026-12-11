@@ -28,6 +28,20 @@
         const layersEyebrow = layers.querySelector(".layers-body > .eyebrow");
         const invite = doc.querySelector(".polo-scroll-trigger");
         await waitFor(() => viewport.classList.contains("is-mobile-ready"));
+        const creatorOpen = doc.getElementById("creator-open");
+        const creatorDialog = doc.getElementById("creator-dialog");
+        creatorOpen.focus();
+        creatorOpen.click();
+        assert(creatorDialog.open && creatorDialog.querySelector("h2").textContent === "Sobre o criador" &&
+          creatorDialog.querySelector(".creator-link").href === "https://www.newtongeo.com.br/",
+        "O rodapé deve abrir a apresentação do criador e o link correto.");
+        creatorDialog.querySelector(".creator-close").click();
+        assert(!creatorDialog.open && doc.activeElement === creatorOpen,
+          "Fechar a apresentação deve devolver o foco ao rodapé.");
+        creatorOpen.click();
+        creatorDialog.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        assert(!creatorDialog.open && doc.activeElement === creatorOpen,
+          "Escape deve fechar a apresentação e devolver o foco ao rodapé.");
         assert([...doc.querySelectorAll("#painel-territorial button")].map((button) => button.id).join(",") ===
           "mode-fires,mode-thermal,mode-anomaly",
         "A anomalia térmica deve ficar ao lado de focos de calor.");

@@ -11,6 +11,16 @@ const signed = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, signDi
 const buttons = [...document.querySelectorAll("[data-days]")];
 let activeRequest;
 
+const creatorDialog = $("creator-dialog");
+$("creator-open").addEventListener("click", () => creatorDialog.showModal());
+creatorDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    creatorDialog.close();
+  }
+});
+
 function configurePoloScrollAnimation() {
   const svg = document.querySelector(".polo-scroll-animation svg");
   if (!svg) return;

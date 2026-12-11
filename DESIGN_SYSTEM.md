@@ -41,6 +41,9 @@ os originais.
 ## Componentes existentes
 
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- O rodapé abre o diálogo “Sobre o criador”, com apresentação, imagem fornecida
+  e link externo. O diálogo é rolável em telas pequenas e pode ser fechado pelo
+  botão ou pela tecla Escape.
 - No computador, o botão circular vermelho abre o gerenciador à esquerda e
   volta à superfície neutra quando aberto. Ele também permite arrastar ou usar
   as setas para ajustar a largura; o mapa ocupa o espaço restante e preserva
