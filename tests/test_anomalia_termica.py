@@ -1,74 +1,110 @@
 import unittest
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+import tempfile
+from unittest.mock import patch
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
+from netCDF4 import Dataset
+from pyproj import CRS
 from pyproj import Transformer
 from shapely.geometry import box
 
-from scripts.anomalia_termica import build_history, build_product, latest_records, read_daily
+from scripts.anomalia_termica import build_history, build_product
+from scripts.noaa_thermal import connect_cache, decode_scan, latest_records, legal_boundary, list_hour, scan_time
 
 
 class ThermalAnomalyTests(unittest.TestCase):
-    def test_filters_and_selects_latest_inclusive_72_hour_window(self):
-        header = "id,lat,lon,data_hora_gmt,satelite,pais,bioma,municipio,estado,frp\n"
-        files = {
-            "20261210": header + (
-                "new,-3,-60,2026-12-10 00:20:00,GOES-19,Brasil,Amazônia,Manaus,AM,10\n"
-                "other,-3,-60,2026-12-10 00:30:00,NOAA-20,Brasil,Amazônia,Manaus,AM,5\n"
-                "biome,-3,-60,2026-12-10 00:40:00,GOES-19,Brasil,Cerrado,Manaus,AM,5\n"
-                "country,-3,-60,2026-12-10 00:50:00,GOES-19,Peru,Amazônia,Manaus,AM,5\n"
-                "missing,-3,-60,2026-12-10 01:00:00,GOES-19,Brasil,Amazônia,Manaus,AM,\n"
-                "invalid-frp,-3,-60,2026-12-10 01:10:00,GOES-19,Brasil,Amazônia,Manaus,AM,-999\n"
-                "zero,-3,-60,2026-12-10 00:00:00,GOES-19,Brasil,Amazônia,Manaus,AM,0\n"
-            ),
-            "20261207": header + (
-                "edge,-3,-60,2026-12-07 00:20:00,GOES-19,Brasil,Amazônia,Manaus,AM,5\n"
-                "old,-3,-60,2026-12-07 00:19:59,GOES-19,Brasil,Amazônia,Manaus,AM,5\n"
-            ),
+    def test_decoding_filters_mask_frp_and_geographic_boundary(self):
+        crs = CRS.from_proj4("+proj=geos +h=35786023 +lon_0=-75 +a=6378137 +b=6356752.31414 +sweep=x")
+        x, y = Transformer.from_crs(4326, crs, always_xy=True).transform(-60, -3)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scan.nc"
+            with Dataset(path, "w") as data:
+                data.createDimension("y", 2)
+                data.createDimension("x", 3)
+                data.time_coverage_start = "2026-12-11T00:00:20.6Z"
+                projection = data.createVariable("goes_imager_projection", "i4")
+                projection.perspective_point_height = 35786023.0
+                projection.longitude_of_projection_origin = -75.0
+                projection.semi_major_axis = 6378137.0
+                projection.semi_minor_axis = 6356752.31414
+                projection.sweep_angle_axis = "x"
+                data.createVariable("x", "f8", ("x",))[:] = (x + np.array([-2000, 0, 2000])) / 35786023
+                data.createVariable("y", "f8", ("y",))[:] = (y + np.array([1000, -1000])) / 35786023
+                data.createVariable("Mask", "i2", ("y", "x"))[:] = [[10, 11, 12], [30, 31, 13]]
+                power = data.createVariable("Power", "f4", ("y", "x"), fill_value=-9)
+                power[:] = [[1, -9, 3], [4, 5, 6]]
+            records = decode_scan(path.read_bytes(), "test", box(-60.03, -3.1, -60.005, -2.9))
+        self.assertEqual(sorted(row[-1] for row in records), [1, 4])
+        self.assertTrue(all(row[3] == "2026-12-11T00:00:20.6Z" for row in records))
+
+    def test_legal_boundary_includes_all_of_maranhao(self):
+        states = gpd.GeoDataFrame({"area_id": ["MA", "PA"]},
+                                  geometry=[box(-46, -5, -42, -1), box(-55, -5, -50, -1)], crs=4326)
+        boundary = legal_boundary({"estados": states})
+        from shapely.geometry import Point
+        self.assertTrue(boundary.intersects(Point(-45, -3)))
+        self.assertTrue(boundary.intersects(Point(-43, -3)))
+        self.assertTrue(boundary.intersects(Point(-52, -3)))
+
+    def test_scan_time_and_incremental_cache(self):
+        key = "ABI-L2-FDCF/2026/345/00/OR_ABI-L2-FDCF-M6_G19_s20263450000206_e20263450009514_c20263450009583.nc"
+        self.assertEqual(scan_time(key), datetime(2026, 12, 11, tzinfo=timezone.utc))
+        record = ("test", -60, -3, "2026-12-11T00:00:20.6Z", 5.0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.sqlite"
+            with patch("scripts.noaa_thermal.list_hour", return_value=[key]), \
+                 patch("scripts.noaa_thermal.decode_scan", return_value=[record]) as decode:
+                first, missing, _ = latest_records(path, box(-70, -5, -50, 5),
+                                                    datetime(2026, 12, 11, 0, 15, tzinfo=timezone.utc),
+                                                    fetch=lambda _: b"file")
+                second, _, _ = latest_records(path, box(-70, -5, -50, 5),
+                                               datetime(2026, 12, 11, 0, 15, tzinfo=timezone.utc),
+                                               fetch=lambda _: b"file")
+                self.assertEqual(len(first), 1)
+                self.assertEqual(len(second), 1)
+                self.assertEqual(decode.call_count, 1)
+                self.assertTrue(missing)
+                with self.assertRaisesRegex(ValueError, "incompatível com o limite"):
+                    latest_records(path, box(-71, -5, -50, 5),
+                                   datetime(2026, 12, 11, 0, 15, tzinfo=timezone.utc),
+                                   fetch=lambda _: b"file")
+
+    def test_incomplete_listing_fails_instead_of_dropping_cached_scans(self):
+        incomplete = b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>true</IsTruncated></ListBucketResult>'
+        with self.assertRaisesRegex(ValueError, "Paginação incompleta"):
+            list_hour(datetime(2026, 12, 11, tzinfo=timezone.utc), fetch=lambda _: incomplete)
+
+    def test_old_cache_without_boundary_is_not_reused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cache.sqlite"
+            connection = sqlite3.connect(path)
+            with connection:
+                connection.execute("CREATE TABLE scans (slot TEXT PRIMARY KEY, source TEXT NOT NULL)")
+                connection.execute("INSERT INTO scans VALUES ('slot', 'source')")
+            connection.close()
+            with self.assertRaisesRegex(ValueError, "sem identificação do limite"):
+                connect_cache(path, box(-70, -5, -50, 5))
+
+    def test_activity_is_relative_to_latest_scan_not_latest_detection(self):
+        timestamp = pd.Timestamp("2026-12-10T10:00:20Z")
+        records = pd.DataFrame([{
+            "id": "test", "lon": -60, "lat": -3, "timestamp": timestamp,
+            "frp": 10, "municipality": None, "state": None,
+        }])
+        layers = {
+            kind: gpd.GeoDataFrame({"area_id": []}, geometry=[], crs=5880)
+            for kind in ("estados", "municipios", "ucs", "tis")
         }
-        for day in range(8, 10):
-            files[f"202612{day:02d}"] = header
-        records, latest = latest_records(
-            date(2026, 12, 10), lambda url: files[url[-12:-4]].encode("utf-8")
-        )
-        self.assertEqual(latest.isoformat(), "2026-12-10T00:20:00+00:00")
-        self.assertEqual(set(records["id"]), {"new", "edge", "zero"})
-
-    def test_empty_current_day_uses_latest_available_detection(self):
-        header = "lat,lon,data_hora_gmt,satelite,pais,bioma,frp\n"
-        files = {
-            "20261210": header,
-            "20261209": header + "-3,-60,2026-12-09 19:00:00,goes-19,BRASIL,amazonia,1\n",
-        }
-        for day in range(6, 9):
-            files[f"202612{day:02d}"] = header
-        records, latest = latest_records(
-            date(2026, 12, 10), lambda url: files[url[-12:-4]].encode("utf-8")
-        )
-        self.assertEqual(len(records), 1)
-        self.assertEqual(latest.isoformat(), "2026-12-09T19:00:00+00:00")
-
-    def test_history_fetch_includes_six_days_for_reconstruction(self):
-        header = "lat,lon,data_hora_gmt,satelite,pais,bioma,frp\n"
-        files = {f"202612{day:02d}": header for day in range(4, 11)}
-        files["20261210"] += "-3,-60,2026-12-10 00:20:00,GOES-19,Brasil,Amazônia,1\n"
-        files["20261204"] += "-3,-60,2026-12-04 00:20:00,GOES-19,Brasil,Amazônia,1\n"
-        records, latest = latest_records(
-            date(2026, 12, 10), lambda url: files[url[-12:-4]].encode("utf-8"), history_hours=144
-        )
-        self.assertEqual(len(records), 2)
-        self.assertEqual(latest.isoformat(), "2026-12-10T00:20:00+00:00")
-
-    def test_malformed_matching_timestamp_is_rejected(self):
-        csv = "lat,lon,data_hora_gmt,satelite,pais,bioma,frp\n-3,-60,invalid,GOES-19,Brasil,Amazônia,1\n"
-        with self.assertRaisesRegex(ValueError, "Data inválida"):
-            read_daily(csv.encode("utf-8"), date(2026, 12, 10))
-
-    def test_daily_file_without_frp_is_rejected(self):
-        csv = "lat,lon,data_hora_gmt,satelite,pais,bioma\n-3,-60,2026-12-10 00:00:00,GOES-19,Brasil,Amazônia\n"
-        with self.assertRaisesRegex(ValueError, "frp"):
-            read_daily(csv.encode("utf-8"), date(2026, 12, 10))
+        product = build_product(records, timestamp, layers, timestamp, pd.Timestamp("2026-12-10T11:09:59Z"))
+        self.assertFalse(product["features"][0]["properties"]["active"])
+        self.assertEqual(product["metadata"]["latest_detection_utc"], "2026-12-10T10:00:20Z")
+        history = build_history(records, pd.Timestamp("2026-12-10T11:09:59Z"), layers)
+        self.assertEqual(history[-1]["groups"], [])
 
     def test_connected_buffers_choose_one_latest_and_preserve_membership(self):
         transform = Transformer.from_crs(5880, 4326, always_xy=True)
@@ -164,6 +200,15 @@ class ThermalAnomalyTests(unittest.TestCase):
         self.assertEqual(result["features"], [])
         self.assertIsNone(result["metadata"]["latest_detection_utc"])
 
+    def test_empty_scans_still_produce_hourly_history(self):
+        records = pd.DataFrame({
+            "lon": pd.Series(dtype=float), "lat": pd.Series(dtype=float),
+            "timestamp": pd.Series(dtype="datetime64[ns, UTC]"),
+        })
+        history = build_history(records, pd.Timestamp("2026-12-10T11:09:59Z"), {})
+        self.assertEqual(len(history), 72)
+        self.assertEqual(history[-1], {"hour_utc": "2026-12-10T11:00:00Z", "groups": []})
+
     def test_history_reconstructs_clusters_and_historical_membership(self):
         transform = Transformer.from_crs(5880, 4326, always_xy=True)
         coordinates = [transform.transform(x, 10000000) for x in (5000000, 5013000, 5006500)]
@@ -190,6 +235,9 @@ class ThermalAnomalyTests(unittest.TestCase):
         product = build_product(records, latest, layers, datetime(2026, 12, 10, tzinfo=timezone.utc))
         self.assertEqual(sum(group["count"] for group in history[-1]["groups"]),
                          sum(feature["properties"]["active"] for feature in product["features"]))
+        incomplete = build_history(records, latest, layers, [pd.Timestamp("2026-12-10T11:10:00Z")])
+        self.assertIsNone(incomplete[-1]["groups"])
+        self.assertIsNotNone(incomplete[-3]["groups"])
 
 
 if __name__ == "__main__":

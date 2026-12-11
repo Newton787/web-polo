@@ -46,7 +46,7 @@
   <script type="module">
     import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=42";
     import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
-    import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=25";
+    import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=26";
     import { thermalCountSeries, thermalCountAnalysis } from "../assets/js/thermal-count-trend.js?v=6";
     import { formatDateTime, setTimeZone, wallTimeToInstant } from "../assets/js/time-zone.js";
     setTimeZone("UTC");
@@ -1034,7 +1034,7 @@
       };
       window.fetch = async () => ({ ok: true, json: async () => ({
         type: "FeatureCollection", features: [feature],
-        metadata: { generated_utc: "2026-01-08T00:30:00Z", latest_detection_utc: "2026-01-08T00:20:00Z", window_minutes: 4320 },
+        metadata: { source: "NOAA GOES-19 ABI-L2-FDCF", generated_utc: "2026-01-08T00:30:00Z", latest_detection_utc: "2026-01-08T00:20:00Z", latest_scan_utc: "2026-01-08T00:20:00Z", window_end_utc: "2026-01-08T00:29:59.999999Z", window_minutes: 4320, missing_scans: 2 },
       }) });
       let markerEvents;
       let selectionChanged;
@@ -1052,6 +1052,8 @@
       const thermal = initThermalAnomaly(thermalMap, thermalL, thermalTerritory);
       thermal.setVisible(true);
       await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(document.getElementById("thermal-status").textContent.includes("2 varreduras ausentes"),
+        "O painel deve avisar quando o histórico NOAA estiver incompleto.");
       const territorySection = document.getElementById("territory-statistics");
       const countSection = document.getElementById("thermal-count-section");
       const trendSection = document.getElementById("thermal-trend-section");
@@ -1116,6 +1118,28 @@
       thermal.setVisible(false);
       assert(!territorySection.hidden && !countSection.hidden && trendSection.hidden,
         "Sair do modo térmico deve restaurar a seção territorial compartilhada.");
+      feature.properties.active = false;
+      window.fetch = async () => ({ ok: true, json: async () => ({
+        type: "FeatureCollection", features: [feature],
+        metadata: { source: "NOAA GOES-19 ABI-L2-FDCF", generated_utc: "2026-01-08T01:30:00Z",
+          latest_detection_utc: "2026-01-08T00:20:00Z", latest_scan_utc: "2026-01-08T01:20:00Z",
+          window_end_utc: "2026-01-08T01:29:59.999999Z", window_minutes: 4320, missing_scans: 0 },
+      }) });
+      thermal.setVisible(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(!document.getElementById("thermal-status").classList.contains("error") &&
+        document.getElementById("thermal-total").textContent === "0",
+      "Uma varredura posterior sem detecção deve manter a anomalia inativa.");
+      thermal.setVisible(false);
+      window.fetch = async () => ({ ok: true, json: async () => ({
+        type: "FeatureCollection", features: [feature],
+        metadata: { source: "INPE BDQueimadas — arquivos diários do Brasil", generated_utc: "2026-01-08T00:30:00Z", latest_detection_utc: "2026-01-08T00:20:00Z", window_minutes: 4320 },
+      }) });
+      thermal.setVisible(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(document.getElementById("thermal-status").classList.contains("error"),
+        "Dados antigos do INPE não podem ser identificados como NOAA.");
+      thermal.setVisible(false);
       document.getElementById("result").textContent = "PASS";
     } catch (error) {
       document.getElementById("result").textContent = `FAIL: ${error.message}`;

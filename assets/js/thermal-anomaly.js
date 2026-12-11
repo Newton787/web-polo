@@ -203,11 +203,13 @@ export function initThermalAnomaly(map, L, territory) {
   function renderTimes(features) {
     const latest = data.metadata.latest_detection_utc;
     updated.textContent = latest ? `${formatDateTime(latest)} (${getTimeZone()})` : "Indisponível";
-    const stale = latest && Date.now() - Date.parse(latest) > 40 * 60 * 1000;
+    const stale = Date.now() - Date.parse(data.metadata.latest_scan_utc) > 40 * 60 * 1000;
     status.classList.remove("error");
     const processed = formatDateTime(data.metadata.generated_utc);
-    status.textContent = (!latest ? "Nenhuma detecção GOES-19 disponível." :
-      `${features.length ? "Última janela disponível" : "Nenhuma anomalia no recorte selecionado"} · ${stale ? "Detecção atrasada: não representa necessariamente atividade atual. " : ""}Dados provisórios do INPE; detecções podem chegar com atraso.`) +
+    status.textContent = (!latest ? "Nenhuma detecção GOES-19 disponível. " :
+      `${features.length ? "Última janela disponível" : "Nenhuma anomalia no recorte selecionado"} · `) +
+      `${stale ? "Varredura atrasada: não representa necessariamente atividade atual. " : ""}Dados provisórios NOAA GOES-19; detecções podem chegar com atraso.` +
+      (data.metadata.missing_scans ? ` Histórico incompleto: ${data.metadata.missing_scans} varreduras ausentes nas últimas 144 horas.` : "") +
       ` Processado em ${processed} (${getTimeZone()}).`;
     const offsetFormatter = new Intl.DateTimeFormat("pt-BR", { timeZone: getTimeZone(), timeZoneName: "shortOffset" });
     for (const { date, zone, properties } of popupTimes) {
@@ -229,8 +231,8 @@ export function initThermalAnomaly(map, L, territory) {
     total.textContent = formatNumber.format(features.filter((feature) => feature.properties.active).length);
     grouped.textContent = formatNumber.format(features.length);
     if (data.history === undefined) countTrend.clear("Histórico horário indisponível; é necessário atualizar o processamento térmico.");
-    else if (!validHistory(data.history, data.metadata.latest_detection_utc)) countTrend.clear("Histórico horário indisponível: dados inválidos.");
-    else countTrend.setData(data.history, data.metadata.latest_detection_utc, (areas) => territory.matchesSelection(areas));
+    else if (!validHistory(data.history, data.metadata.window_end_utc)) countTrend.clear("Histórico horário indisponível: dados inválidos.");
+    else countTrend.setData(data.history, data.metadata.window_end_utc, (areas) => territory.matchesSelection(areas));
     for (const feature of features.sort((a, b) => Number(a.properties.active) - Number(b.properties.active))) {
       const p = feature.properties;
       const popup = document.createElement("div");
@@ -242,7 +244,7 @@ export function initThermalAnomaly(map, L, territory) {
       state.style.color = p.active ? activeColor : "#94a3b8";
       title.append(state);
       const time = document.createElement("div");
-      time.append(p.active ? "Última detecção em:" : "Anomalia encerrada em:");
+      time.append("Última detecção em:");
       time.append(document.createElement("br"));
       const date = document.createElement("span");
       const zone = document.createElement("em");
@@ -254,7 +256,7 @@ export function initThermalAnomaly(map, L, territory) {
       L.circleMarker([feature.geometry.coordinates[1], feature.geometry.coordinates[0]], {
         pane: "thermalPane", className: `thermal-marker ${p.active ? "thermal-marker-active" : "thermal-marker-inactive"}`, bubblingMouseEvents: false,
         radius: 5, stroke: p.active, color: "#fff3c4", weight: 1.5, fillColor: p.active ? activeColor : "#94a3b8",
-        fillOpacity: p.active ? 0.9 : thermalInactiveOpacity(p.acq_datetime_utc, data.metadata.latest_detection_utc, data.metadata.window_minutes),
+        fillOpacity: p.active ? 0.9 : thermalInactiveOpacity(p.acq_datetime_utc, data.metadata.window_end_utc, data.metadata.window_minutes),
       }).bindPopup(popup).on("popupopen", () => {
         showTrend(feature);
         if (window.matchMedia("(max-width: 800px)").matches) trendSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -276,8 +278,11 @@ export function initThermalAnomaly(map, L, territory) {
       if (!response.ok) throw new Error(`Dados indisponíveis (HTTP ${response.status}).`);
       const next = await response.json();
       if (next.type !== "FeatureCollection" || !Array.isArray(next.features) || !next.metadata ||
+          next.metadata.source !== "NOAA GOES-19 ABI-L2-FDCF" ||
           next.metadata.window_minutes !== 72 * 60 ||
           Number.isNaN(Date.parse(next.metadata.generated_utc)) ||
+          Number.isNaN(Date.parse(next.metadata.latest_scan_utc)) ||
+          Number.isNaN(Date.parse(next.metadata.window_end_utc)) ||
           (next.metadata.latest_detection_utc !== null && Number.isNaN(Date.parse(next.metadata.latest_detection_utc))) ||
           next.features.some((feature) => {
             const p = feature.properties;
@@ -287,7 +292,7 @@ export function initThermalAnomaly(map, L, territory) {
               !p || p.satellite !== "GOES-19" || Number.isNaN(Date.parse(p.acq_datetime_utc)) ||
               typeof p.active !== "boolean" ||
               p.active !== (Math.floor(Date.parse(p.acq_datetime_utc) / 3600000) ===
-                Math.floor(Date.parse(next.metadata.latest_detection_utc) / 3600000)) ||
+                Math.floor(Date.parse(next.metadata.window_end_utc) / 3600000)) ||
               !Number.isSafeInteger(p.cluster_id) || p.cluster_id < 1 ||
               !Number.isSafeInteger(p.cluster_count) || p.cluster_count < 1 ||
               !Array.isArray(p.interval_frp) || !p.interval_frp.length || p.interval_frp.some((slot) =>
@@ -323,8 +328,8 @@ export function initThermalAnomaly(map, L, territory) {
     if (!visible || !data) return;
     const features = data.features.filter((feature) => territory.matchesSelection(feature.properties.areas));
     renderTimes(features);
-    if (validHistory(data.history, data.metadata.latest_detection_utc)) {
-      countTrend.setData(data.history, data.metadata.latest_detection_utc, (areas) => territory.matchesSelection(areas));
+    if (validHistory(data.history, data.metadata.window_end_utc)) {
+      countTrend.setData(data.history, data.metadata.window_end_utc, (areas) => territory.matchesSelection(areas));
     }
     const selected = features.find((feature) => feature.properties.cluster_id === selectedCluster);
     if (selected) showTrend(selected);

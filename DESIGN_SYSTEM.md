@@ -122,12 +122,15 @@ os originais.
   painel. Descrições metodológicas podem ser mantidas.
 - Anomalia térmica: um ponto GOES-19 por agrupamento, métricas e recortes
   territoriais baseados no ponto representativo. A janela de 72 horas termina
-  na detecção mais recente com FRP válido do arquivo diário do INPE para Brasil
-  e bioma Amazônia; sua idade é exibida quando os dados estão atrasados. O total conta
+  no fim do intervalo de dez minutos da varredura NOAA GOES-19 ABI-L2-FDCF mais recente para a
+  limites dos nove estados integrais, incluindo todo o Maranhão. São aceitas as classes
+  10, 11, 30 e 31; elas não eliminam falsos alarmes. O horário é o início da
+  varredura, não a hora exata de observação do pixel. Sua idade é exibida quando
+  os dados estão atrasados. O total conta
   agrupamentos detectados, não focos, e inclui ativos e sem detecção na hora
-  mais recente. Os ativos têm registro na mesma hora UTC da última detecção
+  mais recente. Os ativos têm registro na mesma hora UTC da última varredura
   global; no mapa, as inativas perdem opacidade linearmente conforme a idade
-  da última detecção do grupo, de 100% na detecção global mais recente a 0%
+  da última detecção do grupo, de 100% no fim da janela a 0%
   no limite de 72 horas. A ausência de detecção não comprova
   que o fogo esteja extinto. Dados são provisórios.
 - A introdução térmica e as informações sobre o GOES-19 ficam na caixa
@@ -169,9 +172,10 @@ os originais.
   o mesmo commit e substitui apenas o produto térmico. Após publicar uma nova
   versão do código, execute primeiro o workflow diário; sem seu artefato
   disponível, a atualização térmica falha explicitamente. Agendamentos do
-  GitHub podem sofrer atrasos e o arquivo diário do INPE pode não conter as
-  detecções mais recentes do feed de 10 minutos, que não possui FRP e não é
-  utilizado neste produto. A aba consulta o produto a cada 10 minutos enquanto
+  GitHub podem sofrer atrasos. As varreduras processadas são mantidas em cache
+  incremental do Actions por até 144 horas; falhas ou varreduras ausentes são
+  informadas e períodos históricos incompletos não são apresentados como zero.
+  A aba consulta o produto a cada 10 minutos enquanto
   estiver selecionada.
 - Seletor de período: fundo elevado, seleção vermelha, `aria-pressed` e foco
   visível; o estado selecionado não depende apenas da cor.

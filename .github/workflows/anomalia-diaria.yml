@@ -130,8 +130,20 @@ jobs:
           python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --combine data/cache/historico-mensal --current-year "$year" --output-dir data/live
       - name: Atualizar focos operacionais
         run: python scripts/etl_focos_operacionais.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
+      - name: Restaurar histórico incremental GOES-19
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache/noaa-thermal-v2.sqlite
+          key: ${{ runner.os }}-noaa-fdc-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ runner.os }}-noaa-fdc-v2-
       - name: Atualizar anomalia térmica
         run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
+      - name: Salvar histórico incremental GOES-19
+        if: ${{ always() && !cancelled() && hashFiles('data/cache/noaa-thermal-v2.sqlite') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: data/cache/noaa-thermal-v2.sqlite
+          key: ${{ runner.os }}-noaa-fdc-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preparar o site
         shell: bash
         run: |

@@ -52,8 +52,20 @@ jobs:
           gh release download polo-territorios-v1 --pattern territorios_operacionais.gpkg.gz --dir data/cache
           gzip -dc data/cache/territorios_operacionais.gpkg.gz > data/cache/territorios_operacionais.gpkg
           python -c "import sqlite3; c=sqlite3.connect('data/cache/territorios_operacionais.gpkg'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
+      - name: Restaurar histórico incremental GOES-19
+        uses: actions/cache/restore@v4
+        with:
+          path: data/cache/noaa-thermal-v2.sqlite
+          key: ${{ runner.os }}-noaa-fdc-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ runner.os }}-noaa-fdc-v2-
       - name: Processar anomalia térmica
         run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir _site/data/live
+      - name: Salvar histórico incremental GOES-19
+        if: ${{ always() && !cancelled() && hashFiles('data/cache/noaa-thermal-v2.sqlite') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: data/cache/noaa-thermal-v2.sqlite
+          key: ${{ runner.os }}-noaa-fdc-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

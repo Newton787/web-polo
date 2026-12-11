@@ -1,12 +1,10 @@
-"""Generate representative GOES-19 points from the INPE daily CSV feed."""
+"""Generate representative GOES-19 fire points from NOAA FDCF scans."""
 
 import argparse
 from datetime import datetime, timedelta, timezone
-import io
 import json
 import logging
 from pathlib import Path
-import unicodedata
 
 import geopandas as gpd
 import numpy as np
@@ -14,80 +12,11 @@ import pandas as pd
 import shapely
 
 if __package__:
-    from .etl_focos_operacionais import AREAS, DAILY_URL, get_csv, load_areas
+    from .etl_focos_operacionais import AREAS, load_areas
+    from .noaa_thermal import latest_records, legal_boundary
 else:
-    from etl_focos_operacionais import AREAS, DAILY_URL, get_csv, load_areas
-
-
-def normalized(value):
-    if pd.isna(value):
-        return ""
-    text = unicodedata.normalize("NFKD", str(value).strip().casefold())
-    return "".join(char for char in text if not unicodedata.combining(char))
-
-
-def read_daily(content, day):
-    frame = pd.read_csv(io.BytesIO(content), skipinitialspace=True, low_memory=False)
-    columns = {normalized(column): column for column in frame.columns}
-    aliases = {
-        "id": ("id",),
-        "lat": ("lat", "latitude"),
-        "lon": ("lon", "longitude"),
-        "timestamp": ("data_hora_gmt", "datahora"),
-        "satellite": ("satelite",),
-        "country": ("pais",),
-        "biome": ("bioma",),
-        "municipality": ("municipio",),
-        "state": ("estado",),
-        "frp": ("frp",),
-    }
-    selected = {}
-    for field, names in aliases.items():
-        column = next((columns[name] for name in names if name in columns), None)
-        if column is None and field not in ("id", "municipality", "state"):
-            raise ValueError(f"CSV diário sem coluna obrigatória: {field}.")
-        if column is not None:
-            selected[field] = column
-    result = frame.rename(columns={column: field for field, column in selected.items()})
-    result = result.loc[
-        result["satellite"].map(normalized).eq("goes-19")
-        & result["country"].map(normalized).eq("brasil")
-        & result["biome"].map(normalized).eq("amazonia")
-    ].copy()
-    for field in ("id", "municipality", "state"):
-        if field not in result:
-            result[field] = None
-    result["frp"] = pd.to_numeric(result["frp"], errors="raise")
-    result = result.loc[np.isfinite(result["frp"]) & result["frp"].ge(0)].copy()
-    result["timestamp"] = pd.to_datetime(result["timestamp"], utc=True, errors="coerce")
-    if result["timestamp"].isna().any() or (result["timestamp"].dt.date != day).any():
-        raise ValueError(f"Data inválida ou fora do dia declarado: {day}.")
-    for field in ("lat", "lon"):
-        result[field] = pd.to_numeric(result[field], errors="coerce")
-    if result[["lat", "lon"]].isna().any().any() or (
-        ~result["lat"].between(-90, 90) | ~result["lon"].between(-180, 180)
-    ).any():
-        raise ValueError(f"Coordenadas inválidas no arquivo diário de {day}.")
-    return result[["id", "lat", "lon", "timestamp", "municipality", "state", "frp"]]
-
-
-def latest_records(end_day, fetch=get_csv, history_hours=72):
-    """Search daily files backwards until the latest qualifying window is complete."""
-    day = end_day
-    frames = []
-    latest = None
-    while True:
-        url = DAILY_URL + f"focos_diario_br_{day:%Y%m%d}.csv"
-        logging.info("Anomalia térmica: lendo %s", url)
-        frame = read_daily(fetch(url), day)
-        if not frame.empty:
-            frames.append(frame)
-            if latest is None:
-                latest = frame["timestamp"].max()
-        if latest is not None and day <= (latest - pd.Timedelta(hours=history_hours)).date():
-            records = pd.concat(frames, ignore_index=True)
-            return records.loc[records["timestamp"] >= latest - pd.Timedelta(hours=history_hours)].copy(), latest
-        day -= timedelta(days=1)
+    from etl_focos_operacionais import AREAS, load_areas
+    from noaa_thermal import latest_records, legal_boundary
 
 
 def cluster_points(points):
@@ -119,7 +48,7 @@ def area_memberships(representatives, layers):
     return memberships
 
 
-def build_history(records, latest, layers):
+def build_history(records, latest, layers, missing=(), coverage_start=None):
     """Reconstruct active clusters at the end of each UTC hour."""
     latest = pd.Timestamp(latest)
     last_hour = latest.floor("h")
@@ -136,6 +65,11 @@ def build_history(records, latest, layers):
         in_hour = points["timestamp"].between(hour, hour_end)
         sample = {"hour_utc": hour.isoformat().replace("+00:00", "Z"), "groups": []}
         samples.append(sample)
+        if (coverage_start is not None and hour_end - pd.Timedelta(hours=72) < coverage_start) or any(
+            hour_end - pd.Timedelta(hours=72) <= stamp <= hour_end for stamp in missing
+        ):
+            sample["groups"] = None
+            continue
         if not in_hour.any():
             continue
         end = points.loc[in_hour, "timestamp"].max()
@@ -157,6 +91,8 @@ def build_history(records, latest, layers):
         counts = grouped[int(row["sample_index"])]
         counts[key] = counts.get(key, 0) + 1
     for sample, counts in zip(samples, grouped):
+        if sample["groups"] is None:
+            continue
         sample["groups"] = [
             {"areas": {kind: list(ids) for kind, ids in zip(AREAS, key)}, "count": count}
             for key, count in counts.items()
@@ -164,9 +100,9 @@ def build_history(records, latest, layers):
     return samples
 
 
-def build_product(records, latest, layers, generated):
+def build_product(records, latest, layers, generated, as_of=None):
     metadata = {
-        "source": "INPE BDQueimadas — arquivos diários do Brasil",
+        "source": "NOAA GOES-19 ABI-L2-FDCF",
         "generated_utc": generated.isoformat().replace("+00:00", "Z"),
         "latest_detection_utc": latest.isoformat().replace("+00:00", "Z") if latest is not None else None,
         "window_minutes": 72 * 60,
@@ -175,6 +111,7 @@ def build_product(records, latest, layers, generated):
     }
     if records.empty:
         return {"type": "FeatureCollection", "metadata": metadata, "features": []}
+    as_of = pd.Timestamp(as_of if as_of is not None else latest)
     points = gpd.GeoDataFrame(
         records.reset_index(drop=True),
         geometry=gpd.points_from_xy(records["lon"], records["lat"]),
@@ -197,18 +134,22 @@ def build_product(records, latest, layers, generated):
             "detection_count": int(values["size"]),
         })
     memberships = area_memberships(representatives, layers)
+    names = {kind: dict(zip(layer["area_id"], layer["area_name"]))
+             for kind, layer in layers.items() if "area_name" in layer}
     representatives = representatives.to_crs("EPSG:4326")
     features = []
     for index, row in representatives.iterrows():
         properties = {
             "cluster_id": int(row["cluster_id"]),
             "cluster_count": int(sizes[row["cluster_id"]]),
-            "active": bool(row["timestamp"].floor("h") == latest.floor("h")),
+            "active": bool(row["timestamp"].floor("h") == as_of.floor("h")),
             "interval_frp": series[row["cluster_id"]],
             "satellite": "GOES-19",
             "acq_datetime_utc": row["timestamp"].isoformat().replace("+00:00", "Z"),
-            "municipality": None if pd.isna(row["municipality"]) else str(row["municipality"]),
-            "state": None if pd.isna(row["state"]) else str(row["state"]),
+            "municipality": (names.get("municipios", {}).get(memberships["municipios"].get(index, [None])[0])
+                             if pd.isna(row["municipality"]) else str(row["municipality"])),
+            "state": (memberships["estados"].get(index, [None])[0]
+                      if pd.isna(row["state"]) else str(row["state"])),
             "frp": None if pd.isna(row["frp"]) else float(row["frp"]),
             "areas": {kind: memberships[kind].get(index, []) for kind in AREAS},
         }
@@ -224,14 +165,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--territory", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("data/live"))
+    parser.add_argument("--cache", type=Path, default=Path("data/cache/noaa-thermal-v2.sqlite"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     generated = datetime.now(timezone.utc)
-    records, latest = latest_records(generated.date(), history_hours=144)
     _, layers, _ = load_areas(args.territory)
-    current = records.loc[records["timestamp"] >= latest - pd.Timedelta(hours=72)].copy()
-    product = build_product(current, latest, layers, generated)
-    product["history"] = build_history(records, latest, layers)
+    args.cache.parent.mkdir(parents=True, exist_ok=True)
+    records, missing, latest_scan = latest_records(args.cache, legal_boundary(layers), generated)
+    latest = records["timestamp"].max() if not records.empty else None
+    as_of = pd.Timestamp(latest_scan) + pd.Timedelta(minutes=10) - pd.Timedelta(microseconds=1)
+    current = records.loc[records["timestamp"].between(as_of - pd.Timedelta(hours=72), as_of)].copy()
+    product = build_product(current, latest, layers, generated, as_of)
+    product["metadata"]["missing_scans"] = len(missing)
+    product["metadata"]["latest_scan_utc"] = latest_scan.isoformat().replace("+00:00", "Z")
+    product["metadata"]["window_end_utc"] = as_of.isoformat().replace("+00:00", "Z")
+    coverage_start = (generated.replace(second=0, microsecond=0) -
+                      timedelta(minutes=generated.minute % 10 + 10, hours=144))
+    product["history"] = build_history(records, as_of, layers, missing, coverage_start)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     path = args.output_dir / "anomalia_termica.geojson"
     path.write_text(json.dumps(product, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
