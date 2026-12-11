@@ -1,8 +1,9 @@
-import { GOES_LAYERS, GoesTimelineController } from "./goes19-player.js?v=12";
+import { GOES_LAYERS, GoesTimelineController } from "./goes19-player.js?v=14";
 import { createSentinelLayer } from "./sentinel2-layer.js?v=3";
 import { formatDateTime, getTimeZone, onTimeZoneChange } from "./time-zone.js";
 import { FIRE_AGE_BANDS } from "./fire-age.js?v=2";
 import { DISTRIBUTION_LEGEND } from "./grid.js?v=3";
+import { createWindLayer, fetchWindForecast, WIND_LEGEND } from "./wind-layer.js?v=3";
 
 const layerDefinitions = [
   { id: "tis", name: "Terras indígenas", category: "vector", color: "#d99b53", path: "./data/live/limites_tis.geojson",
@@ -13,13 +14,29 @@ const layerDefinitions = [
     description: "Limites municipais exibidos como referência cartográfica, sem alterar recortes ou estatísticas." },
   { id: "sentinel2", name: "Sentinel-2 · imagem recente", category: "satellite", color: "#629f76", raster: true, sentinel: true,
     description: "Cor natural Sentinel-2 L2A, 10 m, com a cena mais recente por quadrícula nos últimos 90 dias e até 20% de nuvens por cena. O limite é calculado para a cena inteira e não garante céu limpo no centro; pode haver lacunas. Independente do player temporal; disponível até a escala aproximada de 1:1.500.000 (96 dpi)." },
-  ...GOES_LAYERS.map((entry) => ({ ...entry, category: "nrt" })),
+  { id: "vento", name: "Vento a 10 m", category: "weather", color: "#62bad1", raster: true, wind: true,
+    description: "Previsão modelada de vento a 10 m acima do solo, GFS/NOAA via PacIOOS, para a América do Sul e entorno. Grade nativa de 0,5°, amostrada a 1°, com intervalos de 3 horas. As partículas ilustram a direção e a velocidade relativa, não trajetórias reais de fumaça." },
+  ...GOES_LAYERS.map((entry) => ({ ...entry, category: entry.id === "goes19-band13" ? "weather" : "nrt" })),
 ];
 const catalogCategories = [
   { id: "vector", name: "Vetoriais" },
   { id: "nrt", name: "Imagens NRT" },
+  { id: "weather", name: "Meteorologia" },
   { id: "satellite", name: "Imagens de satélite" },
 ];
+const catalogIllustrations = {
+  vector: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="M5 42 21 18 40 23 54 8 77 17 95 39 82 53 60 47 44 55 27 43Z M21 18l6 25m13-20 4 32m10-47 6 39m17-30-5 32" /></svg>',
+  nrt: '<svg viewBox="0 0 100 60" aria-hidden="true"><circle cx="50" cy="30" r="20" /><path d="M30 30h40M50 10c-12 11-12 29 0 40M50 10c12 11 12 29 0 40M10 46c20-17 60-30 80-31" /></svg>',
+  weather: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="M10 22h48c12 0 12-15 2-15-6 0-9 4-9 8M7 31h72c14 0 14-16 2-16-6 0-9 4-9 7M14 40h45c11 0 11 13 1 13-6 0-8-4-8-7" /></svg>',
+  satellite: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="m18 45 21-25 16 15 13-13 15 23H18Zm29-26 8 8m-15 14 8-8m19-20 6-5m-2 12 8-2" /><circle cx="28" cy="17" r="5" /></svg>',
+};
+const catalogThumbnails = {
+  sentinel2: new URL("../img/sentinel2-thumbnail.jpg", import.meta.url).href,
+  vento: new URL("../img/vento-thumbnail.jpg", import.meta.url).href,
+  "goes19-geocolor": new URL("../img/goes19-geocolor.jpg", import.meta.url).href,
+  "goes19-firetemp": new URL("../img/goes19-firetemp.jpg", import.meta.url).href,
+  "goes19-band13": new URL("../img/goes19-band13.jpg", import.meta.url).href,
+};
 const ucSpheres = [
   { name: "Federal", color: "#65b783" },
   { name: "Estadual", color: "#50a866" },
@@ -45,6 +62,11 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   const list = document.getElementById("layers-list");
   const status = document.getElementById("layers-status");
   const catalogStatus = document.getElementById("layers-catalog-status");
+  const mapLegendTabs = document.getElementById("map-legend-tabs");
+  const mapLegendContent = document.getElementById("map-legend-content");
+  const territorialMapLegends = document.getElementById("territorial-map-legends");
+  const layerMapLegend = document.getElementById("layer-map-legend");
+  const mapLegendVisibility = document.getElementById("map-legend-visibility");
   const definitions = layerDefinitions.map((definition) => ({ ...definition }));
   const categories = catalogCategories.map((category) => {
     const details = document.createElement("details");
@@ -69,7 +91,129 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     description: "Mapa cartográfico escuro usado como fundo de referência. Sua visibilidade e opacidade podem ser ajustadas." };
   let dragged = null;
   let goes = null;
+  let selectedLegend = territorial.id;
   const sentinel = definitions.find((entry) => entry.sentinel);
+  const wind = definitions.find((entry) => entry.wind);
+
+  function renderMapLegends(focus = false) {
+    const entries = [territorial, ...active];
+    if (!entries.some((entry) => entry.id === selectedLegend)) selectedLegend = territorial.id;
+    const selected = entries.find((entry) => entry.id === selectedLegend);
+    mapLegendTabs.hidden = active.length === 0;
+    mapLegendTabs.replaceChildren();
+    entries.forEach((entry, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.id = `map-legend-tab-${entry.id}`;
+      button.dataset.layerId = entry.id;
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-controls", "map-legend-content");
+      button.setAttribute("aria-selected", String(entry === selected));
+      button.tabIndex = entry === selected ? 0 : -1;
+      button.textContent = entry.name;
+      const select = (next) => {
+        selectedLegend = next.id;
+        renderMapLegends(true);
+      };
+      button.addEventListener("click", () => select(entry));
+      button.addEventListener("keydown", (event) => {
+        let next;
+        if (event.key === "ArrowRight") next = (index + 1) % entries.length;
+        else if (event.key === "ArrowLeft") next = (index + entries.length - 1) % entries.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = entries.length - 1;
+        else return;
+        event.preventDefault();
+        select(entries[next]);
+      });
+      mapLegendTabs.append(button);
+    });
+    mapLegendContent.setAttribute("aria-label", `Legenda de ${selected.name}`);
+    if (active.length) mapLegendContent.setAttribute("aria-labelledby", `map-legend-tab-${selected.id}`);
+    else mapLegendContent.removeAttribute("aria-labelledby");
+    territorialMapLegends.hidden = selected !== territorial;
+    layerMapLegend.hidden = selected === territorial;
+    layerMapLegend.replaceChildren();
+    mapLegendVisibility.hidden = selected.visible;
+    if (selected !== territorial) {
+      const card = list.querySelector(`[data-layer-id="${selected.id}"]`);
+      const existing = card.querySelector(".band13-legend, .firetemp-legend, .wind-legend");
+      const heading = document.createElement("h2");
+      heading.className = "map-layer-legend-heading";
+      const title = document.createElement("span");
+      title.textContent = existing?.querySelector("strong")?.textContent ||
+        (selected.wind ? "Velocidade do vento a 10 m · m/s" : selected.name);
+      const hint = document.createElement("span");
+      hint.className = "map-layer-legend-hint";
+      hint.setAttribute("aria-hidden", "true");
+      hint.textContent = "Deslize →";
+      heading.append(title, hint);
+      const content = document.createElement("div");
+      content.className = "map-layer-legend-content";
+      content.tabIndex = 0;
+      content.setAttribute("role", "region");
+      content.setAttribute("aria-label", `Legenda de ${selected.name}. Deslize ou use as setas para visualizar todo o conteúdo.`);
+      if (existing) {
+        if (selected.wind) {
+          const label = document.createElement("p");
+          label.textContent = "As partículas ilustram direção e velocidade relativa, não trajetórias reais de fumaça.";
+          content.append(existing.cloneNode(true), label);
+        } else if (selected.id === "goes19-band13") {
+          heading.classList.add("map-layer-legend-band13-heading");
+          const note = document.createElement("span");
+          note.className = "map-layer-legend-band13-note";
+          note.textContent = existing.querySelector("p").textContent;
+          note.tabIndex = 0;
+          note.setAttribute("role", "region");
+          note.setAttribute("aria-label", `${note.textContent} Deslize ou use as setas para visualizar todo o aviso.`);
+          note.title = "Deslize ou use as setas para ler o aviso completo.";
+          heading.insertBefore(note, hint);
+          const scale = document.createElement("a");
+          scale.className = "map-layer-legend-scale";
+          const image = existing.querySelector("img");
+          scale.href = image.src;
+          scale.target = "_blank";
+          scale.rel = "noopener noreferrer";
+          scale.setAttribute("aria-label", "Abrir escala de temperatura de brilho em tamanho maior");
+          scale.title = "Abrir escala em tamanho maior";
+          scale.append(image.cloneNode(true));
+          hint.textContent = "Clique na escala para ampliar";
+          content.append(scale);
+        } else {
+          const legend = existing.cloneNode(true);
+          legend.querySelector("strong").remove();
+          legend.removeAttribute("tabindex");
+          legend.removeAttribute("role");
+          legend.removeAttribute("aria-label");
+          content.append(legend);
+        }
+      } else if (selected.category === "vector") {
+        const items = document.createElement("div");
+        items.className = "map-layer-legend-items";
+        const marks = selected.id === "ucs" ? ucSpheres : [{ name: selected.name, color: selected.color }];
+        for (const mark of marks) {
+          const item = document.createElement("span");
+          const symbol = document.createElement("i");
+          symbol.style.backgroundColor = mark.color;
+          symbol.setAttribute("aria-hidden", "true");
+          const hidden = selected.id === "ucs" && !selected.spheres.has(mark.name);
+          item.append(symbol, document.createTextNode(`${mark.name}${hidden ? " · oculta" : ""}`));
+          items.append(item);
+        }
+        content.append(items);
+      } else {
+        const description = document.createElement("p");
+        description.textContent = selected.description;
+        content.append(description);
+      }
+      layerMapLegend.append(heading, content);
+    }
+    if (focus) {
+      const tab = mapLegendTabs.querySelector('[aria-selected="true"]');
+      tab.focus({ preventScroll: true });
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
 
   function renderSentinelCenter() {
     if (!sentinel.centerNode) return;
@@ -85,6 +229,20 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     }
   }
   onTimeZoneChange(renderSentinelCenter);
+  onTimeZoneChange(renderWindControls);
+
+  function renderWindControls() {
+    if (!wind.controls || !wind.layer) return;
+    const { forecast, index } = wind.layer;
+    wind.controls.range.max = String(forecast.frames.length - 1);
+    wind.controls.range.value = String(index);
+    wind.controls.time.textContent = `Válido em ${formatDateTime(forecast.frames[index].time)} (${getTimeZone()}).`;
+    wind.controls.range.setAttribute("aria-valuetext", wind.controls.time.textContent);
+    const warning = wind.warning || (Date.now() - forecast.fetchedAt > 2 * 60 * 60 * 1000
+      ? "Previsão sem atualização há mais de 2 horas." : "");
+    wind.controls.warning.textContent = warning;
+    wind.controls.warning.hidden = !warning;
+  }
 
   function setStatus(message, error = false) {
     status.textContent = message;
@@ -97,13 +255,13 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
   }
 
-  function setCatalogOpen(open) {
+  function setCatalogOpen(open, returnFocus = true) {
     catalog.hidden = !open;
     panel.classList.toggle("catalog-open", open);
     addButton.setAttribute("aria-expanded", String(open));
     if (open && window.matchMedia("(max-width: 800px)").matches) closeButton.focus({ preventScroll: true });
     else if (open) search.focus();
-    else addButton.focus();
+    else if (returnFocus) addButton.focus();
   }
 
   function iconButton(symbol, label) {
@@ -122,7 +280,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       territorialLayer.setOpacity(opacity);
     } else if (entry === basemap) {
       for (const layer of basemapLayers) layer.setOpacity(opacity);
-    } else if (entry.sentinel) {
+    } else if (entry.sentinel || entry.wind) {
       entry.layer.setOpacity(opacity);
     } else if (entry.raster) {
       if (entry.currentTile) entry.currentTile.setOpacity(opacity);
@@ -177,12 +335,28 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         if (entry.description) button.title = entry.description;
         const added = active.includes(entry);
         button.disabled = added || Boolean(entry.loading);
-        const icon = document.createElement("span");
-        icon.setAttribute("aria-hidden", "true");
-        icon.textContent = added ? "✓" : "+";
+        const preview = document.createElement("span");
+        preview.className = `layers-catalog-preview is-${category.id}`;
+        preview.style.setProperty("--catalog-accent", entry.color);
+        preview.setAttribute("aria-hidden", "true");
+        if (catalogThumbnails[entry.id]) {
+          const image = document.createElement("img");
+          image.src = catalogThumbnails[entry.id];
+          image.alt = "";
+          preview.append(image);
+        } else {
+          preview.innerHTML = catalogIllustrations[category.id];
+        }
         const name = document.createElement("span");
-        name.textContent = `${entry.name}${added ? " · Adicionada" : entry.loading ? " · Carregando…" : ""}`;
-        button.append(icon, name);
+        name.className = "layers-catalog-name";
+        name.textContent = entry.name;
+        const type = document.createElement("span");
+        type.className = "layers-catalog-type";
+        type.textContent = entry.temporal ? "GOES-East · temporal" : entry.sentinel ? "Sentinel-2 · cena recente" : entry.wind ? "GFS · previsão" : "Limites territoriais";
+        const state = document.createElement("span");
+        state.className = "layers-catalog-state";
+        state.textContent = added ? "Adicionada" : entry.loading ? "Carregando…" : "Adicionar";
+        button.append(preview, name, type, state);
         button.addEventListener("click", () => {
           closeButton.focus({ preventScroll: true });
           addLayer(entry);
@@ -201,10 +375,16 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     try {
       if (!entry.layer) {
         if (entry.raster) {
+          const windForecast = entry.wind ? await fetchWindForecast() : null;
           const pane = map.createPane(`reference-${entry.id}`);
           pane.style.pointerEvents = "none";
           entry.pane = pane;
-          entry.layer = entry.sentinel
+          entry.layer = entry.wind
+            ? createWindLayer(L, pane, windForecast, (warning) => {
+              entry.warning = warning;
+              renderWindControls();
+            })
+            : entry.sentinel
             ? createSentinelLayer(L, map, `reference-${entry.id}`, document.getElementById("sentinel-map-status"), (state) => {
               entry.centerState = state;
               renderSentinelCenter();
@@ -260,7 +440,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       applyOrder();
       if (entry.temporal) {
         if (!goes) {
-          goes = new GoesTimelineController(L, map, { panel, clock: document.getElementById("goes-map-clock") });
+          goes = new GoesTimelineController(L, map, { clock: document.getElementById("goes-map-clock") });
           addButton.insertAdjacentElement("afterend", goes.element);
         }
         goes.add(entry);
@@ -293,6 +473,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     const nextCard = list.querySelector(`[data-layer-id="${next ? next.id : basemap.id}"]`);
     list.insertBefore(card, nextCard);
     applyOrder();
+    renderMapLegends();
     for (const element of cards) {
       const before = positions.get(element);
       const after = element.getBoundingClientRect();
@@ -463,6 +644,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         visibility.setAttribute("aria-label", label);
         visibility.title = label;
         visibility.setAttribute("aria-pressed", String(entry.visible));
+        renderMapLegends();
       }
       visibility.addEventListener("click", () => {
         if (!entry.visible && entry.opacity === 0) {
@@ -516,6 +698,87 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         track.append(remove);
       }
       card.append(track);
+      if (entry.id === "goes19-band13") {
+        const legend = document.createElement("div");
+        legend.className = "band13-legend";
+        const heading = document.createElement("strong");
+        heading.textContent = "Temperatura de brilho · °C";
+        const image = document.createElement("img");
+        image.src = new URL("../img/goes19-band13-legend.png?v=3", import.meta.url).href;
+        image.alt = "Escala NASA GIBS de −92 a mais de 57 °C: roxo e rosa; cinza a preto; vermelho, amarelo, verde, azul e ciano; cinza a preto.";
+        const note = document.createElement("p");
+        note.textContent = "Infravermelho do topo das nuvens ou da superfície; não é a temperatura do ar.";
+        legend.append(heading, image, note);
+        card.append(legend);
+      }
+      if (entry.id === "goes19-firetemp") {
+        const legend = document.createElement("div");
+        legend.className = "firetemp-legend";
+        legend.tabIndex = 0;
+        legend.setAttribute("role", "region");
+        legend.setAttribute("aria-label", "Legenda Fire Temperature RGB. Deslize ou use as setas para visualizar toda a legenda.");
+        const heading = document.createElement("strong");
+        heading.textContent = "Fire Temperature RGB · interpretação";
+        const items = document.createElement("div");
+        items.className = "firetemp-legend-items";
+        for (const [color, label] of [
+          ["#ff3030", "Vermelho: possível foco menos intenso"],
+          ["#ffff00", "Amarelo: possível foco mais intenso"],
+          ["#ffffff", "Branco: possível foco muito intenso"],
+        ]) {
+          const item = document.createElement("span");
+          const mark = document.createElement("i");
+          mark.style.backgroundColor = color;
+          mark.setAttribute("aria-hidden", "true");
+          item.append(mark, document.createTextNode(label));
+          items.append(item);
+        }
+        const note = document.createElement("p");
+        note.textContent = "Interpretação qualitativa, sem valores de temperatura. Nuvens podem ocultar focos; nuvens e superfícies podem apresentar cores semelhantes.";
+        legend.append(heading, items, note);
+        card.append(legend);
+      }
+      if (entry.wind) {
+        const controls = document.createElement("div");
+        controls.className = "wind-controls";
+        const label = document.createElement("label");
+        label.textContent = "Previsão do vento · até 24 horas";
+        const range = document.createElement("input");
+        range.type = "range";
+        range.min = "0";
+        range.step = "1";
+        range.setAttribute("aria-label", "Horário da previsão do vento");
+        range.addEventListener("input", () => {
+          entry.layer.setFrame(Number(range.value));
+          renderWindControls();
+        });
+        const time = document.createElement("p");
+        time.setAttribute("aria-live", "polite");
+        const source = document.createElement("p");
+        source.textContent = "GFS/NOAA via PacIOOS · 10 m acima do solo · dados a cada 3 h · grade amostrada a 1°.";
+        const legend = document.createElement("div");
+        legend.className = "wind-legend";
+        legend.setAttribute("aria-label", "Velocidade do vento em metros por segundo");
+        for (const item of WIND_LEGEND) {
+          const part = document.createElement("span");
+          const mark = document.createElement("i");
+          mark.style.backgroundColor = item.color;
+          mark.setAttribute("aria-hidden", "true");
+          part.append(mark, document.createTextNode(item.label));
+          legend.append(part);
+        }
+        const unit = document.createElement("span");
+        unit.textContent = "m/s";
+        legend.append(unit);
+        const warning = document.createElement("p");
+        warning.className = "wind-warning";
+        warning.setAttribute("role", "status");
+        label.append(range);
+        controls.append(label, time, source, legend, warning);
+        card.append(controls);
+        entry.controls = { range, time, warning };
+        renderWindControls();
+      }
       const info = document.createElement("div");
       info.id = `layer-info-${entry.id}`;
       info.className = "layer-info";
@@ -546,6 +809,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
             else entry.spheres.add(sphere.name);
             button.setAttribute("aria-pressed", String(entry.spheres.has(sphere.name)));
             applyOpacity(entry);
+            renderMapLegends();
           });
           spheres.append(button);
         }
@@ -607,10 +871,16 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       card.append(info);
       list.append(card);
     }
+    renderMapLegends();
   }
 
   addButton.addEventListener("click", () => setCatalogOpen(catalog.hidden));
   closeButton.addEventListener("click", () => setCatalogOpen(false));
+  document.addEventListener("click", (event) => {
+    if (!catalog.hidden && !catalog.contains(event.target) && !addButton.contains(event.target)) {
+      setCatalogOpen(false, false);
+    }
+  }, true);
   catalog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();

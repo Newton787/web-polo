@@ -113,10 +113,9 @@ function latestAvailable(metadata, limit) {
 }
 
 export class GoesTimelineController {
-  constructor(L, map, { panel, clock } = {}) {
+  constructor(L, map, { clock } = {}) {
     this.L = L;
     this.map = map;
-    this.panel = panel;
     this.clock = clock;
     this.entries = new Set();
     this.capabilities = null;
@@ -125,6 +124,7 @@ export class GoesTimelineController {
     this.frames = [];
     this.index = 0;
     this.playing = false;
+    this.followingLatest = true;
     this.repeating = true;
     this.speed = 1;
     this.lastRequestAt = 0;
@@ -148,10 +148,6 @@ export class GoesTimelineController {
     map.on("movestart zoomstart resize", this.onMapChange);
     this.render();
     this.unsubscribe = onTimeZoneChange(() => this.update());
-    if (panel && clock) {
-      this.visibilityObserver = new MutationObserver(() => this.updateMapClock());
-      this.visibilityObserver.observe(panel, { attributes: true, attributeFilter: ["aria-hidden"] });
-    }
   }
 
   render() {
@@ -168,7 +164,7 @@ export class GoesTimelineController {
         <button type="button" class="layer-temporal-button" data-action="prev" aria-label="Recuar quadro" title="Recuar quadro">◀</button>
         <button type="button" class="layer-temporal-button" data-action="play" aria-label="Reproduzir" title="Reproduzir">▶</button>
         <button type="button" class="layer-temporal-button" data-action="next" aria-label="Avançar quadro" title="Avançar quadro">▶|</button>
-        <button type="button" class="layer-temporal-button" data-action="last" aria-label="Último quadro" title="Último quadro">▶||</button>
+        <button type="button" class="layer-temporal-button" data-action="last" aria-label="Acompanhar quadros mais recentes" aria-pressed="false" title="Acompanhar quadros mais recentes">▶||</button>
       </div>
       <div class="goes-delta"><span>A cada:</span><label><span class="layers-visually-hidden">Intervalo</span><select data-field="amount"></select></label><label><span class="layers-visually-hidden">Unidade do intervalo</span><select data-field="unit"><option value="minutos">Minutos</option><option value="horas">Horas</option><option value="dias">Dias</option></select></label></div>
       <div class="layer-temporal-scrub"><button type="button" class="goes-speed" aria-label="Velocidade: até 1 quadro por segundo" title="Velocidade: até 1 quadro por segundo">1x</button><input class="layer-temporal-slider" type="range" min="0" step="1" aria-label="Selecionar quadro GOES"><button type="button" class="layer-temporal-button" data-action="loop" aria-label="Repetir reprodução" aria-pressed="false" title="Repetir reprodução">⇄</button></div>
@@ -199,10 +195,21 @@ export class GoesTimelineController {
     buttons.first.addEventListener("click", () => this.go(0));
     buttons.prev.addEventListener("click", () => this.go(this.index - 1));
     buttons.next.addEventListener("click", () => this.go(this.index + 1));
-    buttons.last.addEventListener("click", () => this.go(this.frames.length - 1));
+    buttons.last.addEventListener("click", () => {
+      if (this.followingLatest) {
+        this.followingLatest = false;
+        this.update();
+        return;
+      }
+      this.stop();
+      this.followingLatest = true;
+      this.update();
+      this.refreshAvailability();
+    });
     buttons.play.addEventListener("click", () => {
       if (this.playing) this.stop();
       else {
+        this.followingLatest = false;
         if (!this.bufferError) this.bufferActive = true;
         this.playing = true;
         this.lastRequestAt = Date.now();
@@ -324,7 +331,6 @@ export class GoesTimelineController {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
       this.refreshOperation?.abort();
-      this.visibilityObserver?.disconnect();
       if (this.clock) this.clock.hidden = true;
       this.map.off("movestart zoomstart resize", this.onMapChange);
       this.unsubscribe();
@@ -334,15 +340,17 @@ export class GoesTimelineController {
     }
   }
 
-  buildFrames() {
+  buildFrames(endAligned = false) {
     const step = this.deltaMinutes * 60_000;
     const count = Math.floor((this.endTime - this.startTime) / step) + 1;
     if (count < 1 || count > 4000) throw new RangeError("Selecione um período com até 4.000 quadros.");
-    this.frames = Array.from({ length: count }, (_, i) => this.startTime + i * step);
+    this.frames = Array.from({ length: count }, (_, i) =>
+      endAligned ? this.endTime - (count - 1 - i) * step : this.startTime + i * step);
   }
 
   configure(view) {
     this.stop();
+    this.followingLatest = false;
     try {
       const start = snapToGoesGrid(localInputToUtc(view.start.value));
       const end = snapToGoesGrid(Math.min(localInputToUtc(view.end.value), Date.now() - LATENCY));
@@ -388,6 +396,30 @@ export class GoesTimelineController {
     this.refreshTimer = this.entries.size ? setTimeout(() => this.refreshAvailability(), delay) : null;
   }
 
+  async moveToLatest() {
+    const entries = [...this.entries];
+    const visible = entries.filter((entry) => entry.visible);
+    const candidates = (visible.length ? visible : entries)
+      .map((entry) => latestAvailable(this.capabilities.get(entry.layerId), snapToGoesGrid(Date.now() - LATENCY)))
+      .filter((time) => time !== null);
+    if (!candidates.length) throw new Error("Não há quadros recentes disponíveis no catálogo.");
+    const latest = Math.max(...candidates);
+    if (latest !== this.endTime || this.frames[this.frames.length - 1] !== latest) {
+      const duration = this.endTime - this.startTime;
+      this.endTime = latest;
+      this.startTime = latest - duration;
+      this.buildFrames(true);
+      this.clearBuffer();
+      this.bufferActive = false;
+    }
+    const index = this.frames.length - 1;
+    if (this.index !== index || this.current !== latest) {
+      await this.load(index);
+      return true;
+    }
+    return false;
+  }
+
   async refreshAvailability() {
     if (!this.entries.size || this.refreshOperation) return;
     if (this.busy) { this.scheduleRefresh(5_000); return; }
@@ -400,11 +432,12 @@ export class GoesTimelineController {
       if (!this.frames.length && !this.busy && this.entries.size) {
         this.refreshOperation = null;
         await this.add([...this.entries][0]);
-      } else if (!this.busy && !this.playing && this.valid && this.frames.length &&
+      } else if (!this.busy && !this.playing && this.valid && this.frames.length) {
+        const moved = this.followingLatest && await this.moveToLatest();
+        if (!moved && !operation.signal.aborted && !this.busy && !this.playing && this.valid &&
           [...this.entries].some((entry) => entry.visible && (
             isAvailable(this.capabilities.get(entry.layerId), this.frames[this.index]) !== Boolean(entry.currentTile)
-          ))) {
-        await this.load(this.index);
+          ))) await this.load(this.index);
       }
     } catch (error) {
       if (!operation.signal.aborted) {
@@ -429,6 +462,7 @@ export class GoesTimelineController {
 
   go(index) {
     this.stop();
+    this.followingLatest = false;
     if (!this.busy && index >= 0 && index < this.frames.length && index !== this.index) this.load(index);
     else this.update();
   }
@@ -634,8 +668,8 @@ export class GoesTimelineController {
   }
 
   updateMapClock() {
-    if (!this.clock || !this.panel) return;
-    this.clock.hidden = !this.playing || this.current === null || this.panel.getAttribute("aria-hidden") !== "true";
+    if (!this.clock) return;
+    this.clock.hidden = this.current === null || ![...this.entries].some((entry) => entry.visible);
     if (this.clock.hidden) return;
     const zone = getTimeZone().split("/").pop().replaceAll("_", " ");
     const available = [...this.entries].some((entry) => entry.visible && entry.currentTile && entry.renderedTime === this.current);
@@ -664,8 +698,9 @@ export class GoesTimelineController {
     view.slider.value = String(this.index);
     view.buttons.first.disabled = this.busy || !this.valid || !count || this.index === 0;
     view.buttons.prev.disabled = view.buttons.first.disabled;
-    view.buttons.last.disabled = this.busy || !this.valid || !count || this.index === count - 1;
-    view.buttons.next.disabled = view.buttons.last.disabled;
+    view.buttons.last.disabled = this.busy || !this.valid || !count;
+    view.buttons.next.disabled = this.busy || !this.valid || !count || this.index === count - 1;
+    view.buttons.last.setAttribute("aria-pressed", String(this.followingLatest));
     view.buttons.play.disabled = !this.valid || count < 2 || (this.busy && !this.playing);
     view.buttons.play.querySelector("path").setAttribute("d", this.playing ? ICONS.pause : ICONS.play);
     view.buttons.play.setAttribute("aria-label", this.playing ? "Pausar" : "Reproduzir");

@@ -112,6 +112,36 @@ outside,5,-54,NOAA-21,2026-12-07 06:00:00,
         self.assertEqual(product["trend_24h"]["atual"]["NOAA-20"]["ucs"], [[[], 1], [["a", "b"], 2]])
         self.assertEqual(product["trend_24h"]["anterior"]["NOAA-21"]["ucs"], [[["a"], 1]])
 
+    def test_all_window_boundaries_and_satellite_totals(self):
+        limits = (0, 6, 12, 24, 72, 168, 360, 720, 2160)
+
+        def feature(age, sensor):
+            return {"properties": {
+                "acq_datetime_utc": (self.end - age).isoformat(),
+                "satellite": sensor,
+                "areas": {"estados": ["PA"], "municipios": ["1"], "ucs": [], "tis": []},
+            }}
+
+        features = []
+        for start, end in zip(limits, limits[1:]):
+            features.extend([
+                feature(timedelta(hours=start), "NOAA-20"),
+                feature(timedelta(hours=end) - timedelta(seconds=1), "NOAA-21"),
+            ])
+        features.extend([
+            feature(timedelta(hours=2160), "NOAA-20"),
+            feature(timedelta(hours=2160, seconds=1), "NOAA-21"),
+        ])
+        bands = window_counts(features, self.end)["bands"]
+        self.assertEqual([band["window"] for band in bands],
+                         ["6h", "12h", "24h", "3d", "7d", "15d", "30d", "90d"])
+        for sensor in ("NOAA-20", "NOAA-21"):
+            self.assertEqual([band["satellites"][sensor]["total"] for band in bands], [1] * 8)
+        cumulative = 0
+        for index, band in enumerate(bands, 1):
+            cumulative += sum(stats["total"] for stats in band["satellites"].values())
+            self.assertEqual(cumulative, index * 2, band["window"])
+
     def test_daily_counts_keep_60_complete_days_and_separate_partial_current_day(self):
         def feature(timestamp, sensor, ucs):
             return {"properties": {"acq_datetime_utc": timestamp, "satellite": sensor,

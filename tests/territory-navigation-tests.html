@@ -7,17 +7,16 @@
 </head>
 <body>
   <output id="result">RUNNING</output>
-  <nav id="territory-breadcrumb"></nav>
+  <div class="territory-context"><nav id="territory-breadcrumb"></nav><span id="mobile-map-description"></span></div>
   <section id="territory-menu" hidden></section>
-  <button id="fires-band-only" aria-pressed="false"></button>
-  <button data-fire-window="6h"><span class="fire-period-count"></span></button>
-  <button data-fire-window="12h"><span class="fire-period-count"></span></button>
-  <button data-fire-window="24h"><span class="fire-period-count"></span></button>
-  <button data-fire-window="3d"><span class="fire-period-count"></span></button>
-  <button data-fire-window="7d"><span class="fire-period-count"></span></button>
-  <button data-fire-window="15d"><span class="fire-period-count"></span></button>
-  <button data-fire-window="30d"><span class="fire-period-count"></span></button>
-  <button data-fire-window="90d"><span class="fire-period-count"></span></button>
+  <button data-fire-window="6h" class="active" aria-pressed="true"><span class="fire-period-count"></span></button>
+  <button data-fire-window="12h" class="active" aria-pressed="true"><span class="fire-period-count"></span></button>
+  <button data-fire-window="24h" class="active" aria-pressed="true"><span class="fire-period-count"></span></button>
+  <button data-fire-window="3d" class="active" aria-pressed="true"><span class="fire-period-count"></span></button>
+  <button data-fire-window="7d" aria-pressed="false"><span class="fire-period-count"></span></button>
+  <button data-fire-window="15d" aria-pressed="false"><span class="fire-period-count"></span></button>
+  <button data-fire-window="30d" aria-pressed="false"><span class="fire-period-count"></span></button>
+  <button data-fire-window="90d" aria-pressed="false"><span class="fire-period-count"></span></button>
   <p id="fire-counts-status"></p>
   <button id="trend-tab-1" data-trend-days="1"><span class="trend-change"></span></button>
   <button id="trend-tab-3" data-trend-days="3"><span class="trend-change"></span></button>
@@ -30,7 +29,7 @@
   <button data-fire-satellite="NOAA-20" aria-pressed="false"><span id="territory-noaa-20"></span><span id="territory-noaa-20-note"></span></button>
   <button data-fire-satellite="NOAA-21" aria-pressed="false"><span id="territory-noaa-21"></span><span id="territory-noaa-21-note"></span></button>
   <button data-fire-satellite="ambos" aria-pressed="true" class="active"><span id="territory-total"></span><span id="territory-total-source"></span></button>
-  <span id="map-place"></span><span id="map-description"></span><span id="mobile-map-description"></span>
+  <span id="map-place"></span><span id="map-description"></span>
   <section id="uc-sphere-section" hidden>
     <button data-uc-sphere="Municipal" aria-pressed="false"><span>UCs municipais</span><strong id="uc-sphere-municipal"></strong><small id="uc-sphere-municipal-note"></small></button>
     <button data-uc-sphere="Estadual" aria-pressed="false"><span>UCs estaduais</span><strong id="uc-sphere-estadual"></strong><small id="uc-sphere-estadual-note"></small></button>
@@ -44,7 +43,8 @@
   <section id="thermal-trend-section" hidden><button id="thermal-trend-back">Voltar</button><p id="thermal-trend-status"></p><div id="thermal-trend-content" hidden><div class="trend-visual" style="width: 320px"><canvas id="thermal-trend-chart"></canvas><div class="thermal-trend-dates"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div></div><p id="thermal-chart-error" hidden></p><div id="thermal-trend-values"></div></div></section>
   <p id="thermal-status"></p><span id="thermal-total"></span><span id="thermal-grouped"></span><span id="thermal-updated"></span>
   <script type="module">
-    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=46";
+    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=51";
+    import { fireAgeBand, FIRE_AGE_BANDS } from "../assets/js/fire-age.js?v=2";
     import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
     import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=27";
     import { thermalCountSeries, thermalCountAnalysis } from "../assets/js/thermal-count-trend.js?v=6";
@@ -177,6 +177,7 @@
         })),
       })),
     };
+    const requestedWindows = [];
     window.fetch = async (path) => {
       let payload = fires;
       if (path.includes("focos_mensais")) payload = annual;
@@ -192,8 +193,10 @@
         if (holdTi) { holdTi = false; await new Promise((resolve) => { releaseTi = resolve; }); }
         payload = boundaries.tis;
       }
-      else if (path.includes("focos_12h") || path.includes("focos_24h")) {
-        const hours = path.includes("12h") ? 12 : 24;
+      else if (/focos_(6h|12h|24h|3d|7d|15d|30d|90d)\.geojson/.test(path)) {
+        const key = path.match(/focos_(6h|12h|24h|3d|7d|15d|30d|90d)\.geojson/)[1];
+        requestedWindows.push(key);
+        const hours = FIRE_AGE_BANDS.find((band) => band.key === key).maxHours;
         const start = new Date(Date.parse(fires.metadata.end_utc_inclusive) - hours * 3600000).toISOString();
         const features = fires.features.filter((item) => Date.parse(item.properties.acq_datetime_utc) > Date.parse(start));
         payload = { ...fires, metadata: { ...fires.metadata, start_utc_exclusive: start, count: features.length }, features };
@@ -255,6 +258,12 @@
       assert(button, `Botão ausente: ${text}`);
       button.click();
     };
+    const addTerritoryFilter = () => {
+      const button = path.parentElement.querySelector(".territory-add-filter");
+      assert(button && button.getAttribute("aria-label") === "Adicionar filtro territorial" &&
+        button.textContent === "+", "O botão para adicionar filtro deve ter apenas o símbolo.");
+      button.click();
+    };
     const browseCategory = (name) => {
       if (menu.hidden) clickText(path, "Amazônia Legal");
       else if (![...menu.querySelectorAll("button")].some((button) => button.textContent === name)) {
@@ -307,6 +316,20 @@
     };
 
     try {
+      const end = Date.parse(fires.metadata.end_utc_inclusive);
+      FIRE_AGE_BANDS.forEach((band, index) => {
+        const lower = index ? FIRE_AGE_BANDS[index - 1].maxHours * 3600000 : 0;
+        const upper = band.maxHours * 3600000;
+        assert(fireAgeBand(end - lower, end) === band.key && fireAgeBand(end - upper + 1, end) === band.key,
+          `Limites inclusivo e exclusivo incorretos para ${band.key}.`);
+        if (index + 1 < FIRE_AGE_BANDS.length) {
+          assert(fireAgeBand(end - upper, end) === FIRE_AGE_BANDS[index + 1].key,
+            `O limite superior de ${band.key} deve pertencer à faixa seguinte.`);
+        }
+      });
+      let outOfRange = false;
+      try { fireAgeBand(end - 90 * 86400000, end); } catch (error) { outOfRange = error instanceof RangeError; }
+      assert(outOfRange, "Focos com 90 dias completos devem ficar fora das faixas.");
       setTimeZone("America/Manaus");
       assert(formatDateTime("2026-01-08T00:20:00Z").includes("07/01/2026, 20:20") &&
         wallTimeToInstant("2026-01-08", 10, "America/Manaus") === Date.parse("2026-01-08T14:00:00Z"),
@@ -441,6 +464,35 @@
         }
         check();
       });
+      assert(requestedWindows[0] === "3d" && total() === "4" &&
+        [...document.querySelectorAll("[data-fire-window]")].map((button) => button.getAttribute("aria-pressed")).join(",") ===
+        "true,true,true,true,false,false,false,false",
+      "A seleção inicial deve carregar 3d com somente as quatro primeiras faixas ativas.");
+      const previousBands = periodCounts.bands;
+      periodCounts.bands = previousBands.map(({ window }, index) => ({
+        window,
+        satellites: {
+          "NOAA-20": makeStats(Array(index + 1).fill(fires.features[0])),
+          "NOAA-21": makeStats(Array(index + 2).fill(fires.features[1])),
+        },
+      }));
+      const cardCounts = () => [...document.querySelectorAll("[data-fire-window] .fire-period-count")]
+        .map((count) => count.textContent);
+      selectSatellite("ambos");
+      assert(JSON.stringify(cardCounts()) === JSON.stringify(["3", "5", "7", "9", "11", "13", "15", "17"]),
+        "Cada cartão deve exibir apenas sua faixa para os dois satélites.");
+      selectSatellite("NOAA-20");
+      assert(JSON.stringify(cardCounts()) === JSON.stringify(["1", "2", "3", "4", "5", "6", "7", "8"]),
+        "Os minicards devem contar apenas NOAA-20 quando selecionado.");
+      selectSatellite("NOAA-21");
+      assert(JSON.stringify(cardCounts()) === JSON.stringify(["2", "3", "4", "5", "6", "7", "8", "9"]),
+        "Os minicards devem contar apenas NOAA-21 quando selecionado.");
+      periodCounts.bands[1].satellites = { "NOAA-20": emptyStats(), "NOAA-21": emptyStats() };
+      selectSatellite("ambos");
+      assert(cardCounts()[0] === "3" && cardCounts()[1] === "0" && cardCounts()[2] === "7",
+        "Sem focos entre 6h e 12h, o cartão dessa faixa deve mostrar zero.");
+      periodCounts.bands = previousBands;
+      refreshSatellite();
       const trendChart = Chart.getChart(document.getElementById("trend-chart"));
       assert(trendChart.data.labels.every((label) => /^\d{2}\/\d{2}$/.test(label)) &&
         trendChart.data.labels.at(-1) === "08/01",
@@ -531,7 +583,7 @@
         .click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
       assert(popupContent?.textContent.includes("Foco NOAA-20") &&
         path.querySelectorAll("button")[0].textContent === "Amazônia Legal" &&
-        path.querySelectorAll("button").length === 2,
+        path.querySelectorAll("button").length === 1 && path.parentElement.querySelector(".territory-add-filter"),
         "Clique sobre focos deve priorizar o foco desenhado por último, mesmo com zoom distante.");
       const beforeZone = total();
       const beforeBar = Chart.getChart(document.getElementById("trend-chart")).data.datasets[1].data.at(-1);
@@ -867,9 +919,9 @@
       check("Outra terra (7)");
       clickText(menu, "Aplicar seleção");
       assert(total() === "3", "Foco compartilhado entre TIs deve ser contado uma única vez.");
-      assert(document.querySelector('[data-fire-window="12h"] .fire-period-count').textContent === "1" &&
-        document.querySelector('[data-fire-window="24h"] .fire-period-count').textContent === "2",
-      "Contagens por janela devem respeitar a união de TIs sem duplicação.");
+      assert(document.querySelector('[data-fire-window="12h"] .fire-period-count').textContent === "0" &&
+        document.querySelector('[data-fire-window="24h"] .fire-period-count').textContent === "1",
+      "Contagens por faixa devem respeitar a união de TIs sem duplicação.");
       const lastTrendRow = () => document.querySelector("#trend-values tbody tr:last-child");
       assert(lastTrendRow().cells[1].textContent === "3" && lastTrendRow().cells[2].textContent === "0,9",
         "Gráfico deve respeitar a união de territórios e calcular média móvel de 7 dias.");
@@ -912,15 +964,21 @@
       "Retorno de TI deve restaurar a Amazônia Legal e focar o título do ranking.");
       const period12 = document.querySelector('[data-fire-window="12h"]');
       const periodCount = (label) => document.querySelector(`[data-fire-window="${label}"] .fire-period-count`).textContent;
-      assert(periodCount("6h") === "1" && periodCount("12h") === "2" && periodCount("24h") === "3",
-        "Botões devem exibir contagens acumuladas das janelas, inclusive nas fronteiras.");
-      period12.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+      assert(periodCount("6h") === "1" && periodCount("12h") === "1" && periodCount("24h") === "1" &&
+        periodCount("3d") === "1" &&
+        period12.getAttribute("aria-label").includes("6h a menos de 12h"),
+        "Cada cartão deve mostrar somente a respectiva faixa.");
+      const periodButton = (key) => document.querySelector(`[data-fire-window="${key}"]`);
+      for (const key of ["6h", "24h", "3d"]) periodButton(key).click();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      assert(total() === "1" && document.getElementById("fires-status").textContent.includes("Faixa isolada"), "Ctrl + 12h deve exibir somente 6–12h.");
+      assert(total() === "1" && period12.getAttribute("aria-pressed") === "true" &&
+        document.getElementById("territory-noaa-20").textContent === "0" &&
+        document.getElementById("territory-noaa-21").textContent === "1",
+      "A faixa 12h isolada deve incluir o foco de 6h e excluir os de 1h e 12h.");
       assert(document.getElementById("monthly-list").textContent.includes("4"), "Série anual não deve ser limitada ao período do mapa.");
       selectSatellite("NOAA-20");
-      assert(periodCount("6h") === "1" && periodCount("12h") === "1" && periodCount("24h") === "2",
-        "Contagens devem respeitar o filtro de satélite mesmo na faixa isolada.");
+      assert(periodCount("6h") === "1" && periodCount("12h") === "0" && periodCount("24h") === "1",
+        "Contagens devem respeitar o filtro de satélite independentemente das faixas selecionadas.");
       assert(lastTrendRow().cells[1].textContent === "2" && lastTrendRow().cells[2].textContent === "0,3",
         "Gráfico deve atualizar os valores ao trocar o satélite.");
       assert([...rows.querySelectorAll("button")].every((item) => item.style.getPropertyValue("--bar-width") === "0%" &&
@@ -930,14 +988,47 @@
         document.getElementById("territory-noaa-21").textContent === "—",
       "Sensor selecionado sem focos deve mostrar zero, distinto do sensor não selecionado.");
       selectSatellite("ambos");
-      document.getElementById("fires-band-only").click();
-      assert(total() === "2", "O botão deve restaurar a janela acumulada.");
-      document.getElementById("fires-band-only").click();
-      assert(total() === "1", "O botão deve isolar a faixa sem teclado.");
-      document.querySelector('[data-fire-window="24h"]').click();
+      periodButton("6h").click();
+      assert(total() === "2" && periodButton("6h").getAttribute("aria-pressed") === "true" &&
+        period12.getAttribute("aria-pressed") === "true", "Duas faixas devem poder ficar ativas simultaneamente.");
+      period12.click();
+      periodButton("24h").click();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      assert(total() === "3", "Clique comum deve voltar à janela acumulada.");
-      document.querySelector('[data-fire-window="7d"]').click();
+      assert(total() === "2" && period12.getAttribute("aria-pressed") === "false",
+        "Faixas não consecutivas devem ser combinadas sem incluir a faixa intermediária.");
+      const originalFeatures = fires.features;
+      const originalMetadata = fires.metadata;
+      fires.features = [...originalFeatures, ...[4, 8, 16, 31, 89].map((days) => ({
+        ...originalFeatures[0],
+        properties: { ...originalFeatures[0].properties,
+          acq_datetime_utc: new Date(end - days * 86400000).toISOString() },
+      }))];
+      fires.metadata = { ...originalMetadata, count: fires.features.length,
+        start_utc_exclusive: new Date(end - 90 * 86400000).toISOString() };
+      periodCounts.bands = previousBands.map(({ window }) => {
+        const features = fires.features.filter((feature) => fireAgeBand(Date.parse(feature.properties.acq_datetime_utc), end) === window);
+        return { window, satellites: Object.fromEntries(["NOAA-20", "NOAA-21"].map((sensor) =>
+          [sensor, makeStats(features.filter((feature) => feature.properties.satellite === sensor))])) };
+      });
+      for (const key of ["12h", "3d", "7d", "15d", "30d", "90d"]) periodButton(key).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "9" && JSON.stringify(cardCounts()) === JSON.stringify(["1", "1", "1", "1", "1", "1", "1", "2"]) &&
+        [...document.querySelectorAll("[data-fire-window]")]
+        .every((button) => button.getAttribute("aria-pressed") === "true"),
+      "Todas as oito faixas devem poder ficar selecionadas ao mesmo tempo.");
+      for (const key of ["6h", "12h", "24h", "3d", "7d"]) periodButton(key).click();
+      assert(total() === "4", "A combinação das três faixas mais antigas deve excluir os focos mais recentes.");
+      periodButton("30d").click();
+      assert(total() === "3", "Desativar uma faixa intermediária antiga deve preservar as demais.");
+      for (const key of ["15d", "90d"]) periodButton(key).click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert(total() === "0" && document.getElementById("fires-status").textContent.includes("Nenhuma faixa selecionada") &&
+        [...document.querySelectorAll("[data-fire-window]")].every((button) => button.getAttribute("aria-pressed") === "false"),
+      "Desativar todas as faixas deve limpar o mapa e impedir que uma resposta atrasada restaure focos.");
+      fires.features = originalFeatures;
+      fires.metadata = originalMetadata;
+      periodCounts.bands = previousBands;
+      for (const key of ["6h", "12h", "24h", "3d"]) periodButton(key).click();
       await new Promise((resolve) => setTimeout(resolve, 0));
       clickText(path, "Amazônia Legal");
       clickText(menu, "Toda a Amazônia Legal");
@@ -945,7 +1036,7 @@
       check("Pará (PA)");
       check("Mato Grosso (MT)");
       clickText(menu, "Aplicar seleção");
-      clickText(path, "+");
+      addTerritoryFilter();
       clickText(menu, "Unidades de conservação");
       assert(path.textContent.includes("2 estados") && path.textContent.includes("Unidades de conservação") &&
         document.getElementById("map-place").textContent === "2 estados · Unidades de conservação" &&
@@ -954,7 +1045,7 @@
       "Adicionar UCs a dois estados deve limitar mapa, lista e focos à interseção dos recortes.");
       clickText(path, "2 estados");
       clickText(menu, "Aplicar seleção");
-      clickText(path, "+");
+      addTerritoryFilter();
       clickText(menu, "Terras indígenas");
       assert(path.textContent.includes("2 estados") && total() === "3" &&
         document.getElementById("territory-list").childElementCount === 2,
@@ -964,7 +1055,7 @@
       clickText(menu, "Aplicar seleção");
       assert(path.textContent.includes("Pará") && !path.textContent.includes("2 estados"),
         "Reduzir o filtro pai deve voltar ao estado selecionado.");
-      clickText(path, "+");
+      addTerritoryFilter();
       clickText(menu, "Terras indígenas");
       assert(path.textContent.includes("Pará") && total() === "1" &&
         document.getElementById("territory-list").childElementCount === 1 &&
@@ -990,7 +1081,7 @@
       categorySearch("Estados");
       check("Pará (PA)");
       clickText(menu, "Aplicar seleção");
-      clickText(path, "+");
+      addTerritoryFilter();
       clickText(menu, "Terras indígenas");
       clickText(path, "Terras indígenas");
       check("Terra indígena (5)");

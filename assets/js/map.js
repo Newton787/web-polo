@@ -1,9 +1,10 @@
 import { DISTRIBUTION_LEGEND, hexAt, hexCenter, hexVertices } from "./grid.js?v=3";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=46";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=51";
 import { initThermalAnomaly } from "./thermal-anomaly.js?v=27";
 import { formatDateTime, getTimeZone, initTimeZone, onTimeZoneChange, wallTimeToInstant } from "./time-zone.js";
-import { initLayersManager } from "./layers-manager.js?v=26";
+import { initLayersManager } from "./layers-manager.js?v=45";
+import { SOUTH_AMERICA_BOUNDS } from "./wind-layer.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
@@ -70,6 +71,7 @@ function setLayersOpen(open) {
   layersMapArea.classList.toggle("layers-open", open);
   layersPanel.toggleAttribute("inert", !open);
   layersPanel.setAttribute("aria-hidden", String(!open));
+  $("map-legend-panel").hidden = open;
   layersToggle.setAttribute("aria-expanded", String(open));
   layersToggle.setAttribute("aria-label", `${open ? "Fechar" : "Abrir"} gerenciador de camadas`);
 }
@@ -183,6 +185,7 @@ function setMobilePanel(showLayers) {
   territorialPanel.setAttribute("aria-hidden", String(showLayers));
   layersPanel.toggleAttribute("inert", !showLayers);
   layersPanel.setAttribute("aria-hidden", String(!showLayers));
+  $("map-legend-panel").hidden = showLayers;
   panelViewport.setAttribute("aria-label", `${showLayers ? "Gerenciador de camadas" : "Inteligência territorial"}. Deslize ou use as setas para trocar de painel.`);
   panelTrack.classList.toggle("is-layers", showLayers);
   labelTrack.classList.toggle("is-layers", showLayers);
@@ -392,6 +395,8 @@ function init() {
     minZoom: 3,
     maxZoom: 18,
     zoomSnap: mobileLayout.matches ? 0.1 : 1,
+    maxBounds: SOUTH_AMERICA_BOUNDS,
+    maxBoundsViscosity: 1,
   });
   let currentPeriod = null;
   function renderPeriod() {
@@ -415,6 +420,14 @@ function init() {
     basemapLayers.push(tiles);
   }
   map.fitBounds(AMAZONIA_BOUNDS, { padding: mobileLayout.matches ? [4, 4] : [20, 20] });
+  function updateNavigationLimits() {
+    const size = map.getSize();
+    if (!size.x || !size.y) return;
+    const minimum = map.getBoundsZoom(SOUTH_AMERICA_BOUNDS, true);
+    if (Number.isFinite(minimum)) map.setMinZoom(Math.max(3, Math.min(18, minimum)));
+    map.panInsideBounds(SOUTH_AMERICA_BOUNDS, { animate: false });
+  }
+  updateNavigationLimits();
   const fires = initOperationalFires(map, L);
   const thermal = initThermalAnomaly(map, L, fires);
   const mapArea = document.querySelector(".map-area");
@@ -429,9 +442,11 @@ function init() {
   updateMapHeight();
   new ResizeObserver(() => {
     mapArea.classList.toggle("layers-narrow", mapArea.classList.contains("layers-open") && map.getContainer().clientWidth < 320);
+    mapArea.classList.toggle("layers-catalog-narrow", mapArea.classList.contains("layers-open") && map.getContainer().clientWidth < 470);
     const selectionBounds = fires.getSelectionBounds();
     const wasVisible = mobileLayout.matches && selectionBounds && map.getBounds().contains(selectionBounds);
     map.invalidateSize({ animate: false });
+    updateNavigationLimits();
     if (wasVisible && !map.getBounds().contains(selectionBounds)) {
       map.fitBounds(selectionBounds, { padding: [20, 20], animate: false });
     }

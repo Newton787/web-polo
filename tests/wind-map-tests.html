@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>POLO wind map tests</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+  <style>
+    #map { width: 400px; height: 300px; }
+    .wind-canvas { position: absolute; pointer-events: none; }
+  </style>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+</head>
+<body>
+  <output id="result">RUNNING</output>
+  <div id="map"></div>
+  <script type="module">
+    import { createWindLayer, SOUTH_AMERICA_BOUNDS } from "../assets/js/wind-layer.js?v=3";
+
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let map;
+    try {
+      map = L.map("map", { zoomControl: false, zoomAnimation: false, maxBounds: SOUTH_AMERICA_BOUNDS });
+      map.setView([-5, -60], 5);
+      const pane = map.createPane("wind-test");
+      const components = new Float32Array(71 * 81).fill(2);
+      const now = Date.now();
+      const forecast = { fetchedAt: now, frames: [{ time: now, u: components, v: components }] };
+      const layer = createWindLayer(L, pane, forecast, () => {});
+      layer.addTo(map);
+      function checkCanvas() {
+        const canvas = pane.querySelector(".wind-canvas");
+        const actual = canvas.getBoundingClientRect();
+        const expected = map.getContainer().getBoundingClientRect();
+        assert(Math.abs(actual.left - expected.left) < 1 && Math.abs(actual.top - expected.top) < 1 &&
+          actual.width === expected.width && actual.height === expected.height,
+        "O canvas deve permanecer fixo e ter o tamanho do mapa.");
+        const context = canvas.getContext("2d");
+        const corners = [[1, 1], [canvas.width - 2, 1], [1, canvas.height - 2], [canvas.width - 2, canvas.height - 2]];
+        assert(corners.every(([x, y]) => context.getImageData(x, y, 1, 1).data[3] > 0),
+          "O vento deve preencher os quatro cantos da área visível.");
+      }
+      checkCanvas();
+      map.panBy([100, 60], { animate: false });
+      await nextFrame();
+      checkCanvas();
+      map.getContainer().style.width = "500px";
+      map.invalidateSize({ animate: false });
+      await nextFrame();
+      checkCanvas();
+      map.removeLayer(layer);
+      assert(!pane.querySelector(".wind-canvas"), "Remover o vento deve remover seus canvases.");
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    } finally {
+      if (map) map.remove();
+    }
+  </script>
+</body>
+</html>

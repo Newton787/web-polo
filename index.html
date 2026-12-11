@@ -9,14 +9,14 @@
   <link rel="icon" href="./assets/img/polo-amazonia-icon.png?v=2" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=106">
+  <link rel="stylesheet" href="./assets/css/style.css?v=125">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=106"></script>
+  <script type="module" src="./assets/js/map.js?v=130"></script>
 </head>
 <body>
   <header class="topbar">
@@ -37,7 +37,7 @@
   <main class="workspace">
     <section class="map-area" aria-label="Mapa de monitoramento">
       <div id="map" aria-label="Mapa interativo da Amazônia Legal"></div>
-      <div id="goes-map-clock" class="goes-map-clock" aria-label="Horário do quadro temporal" hidden></div>
+      <img class="map-logo" src="./assets/img/polo-map-logo.png" alt="" aria-hidden="true">
       <div class="layers-drawer" id="layers-drawer">
         <aside id="layers-panel" class="layers-panel" aria-label="Gerenciador de camadas" aria-hidden="true" inert>
           <div class="sidebar-body layers-body">
@@ -56,6 +56,7 @@
             <div class="layers-catalog-content">
               <label class="layers-search-label" for="layers-search">Buscar camada</label>
               <input id="layers-search" class="layers-search" type="search" placeholder="Buscar camada…">
+              <p class="layers-help">Miniaturas GOES-19: exemplos de 10/12/2026, 18h20 UTC (NASA GIBS / NOAA). As miniaturas Sentinel-2 e vento são ilustrativas; nenhuma representa dados atuais. As demais ilustrações são esquemáticas.</p>
               <p id="layers-catalog-status" class="layers-status" aria-hidden="true"></p>
               <div id="layers-catalog-items"></div>
               <p id="layers-search-empty" class="layers-help" hidden>Nenhuma camada encontrada.</p>
@@ -72,7 +73,7 @@
           </svg>
         </button>
       </div>
-      <div class="map-heading"><strong id="map-place">Amazônia Legal</strong><span id="map-description">Focos de calor · limites simplificados</span></div>
+      <div class="map-heading"><strong id="map-place">Amazônia Legal</strong><span id="map-description">Focos de calor · limites simplificados</span><span id="goes-map-clock" class="goes-map-clock" aria-label="Horário do quadro GOES" tabindex="0" hidden></span></div>
       <div class="map-overlays">
         <div class="map-alerts">
           <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
@@ -80,27 +81,36 @@
           <div id="map-hint" class="map-hint" role="status" hidden></div>
           <div id="sentinel-map-status" class="map-hint" role="status" hidden></div>
         </div>
-        <section id="fire-map-legend" class="fire-map-legend" aria-labelledby="fire-legend-heading">
-          <h2 id="fire-legend-heading"><span>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</span><span class="legend-scroll-hint" aria-hidden="true">Deslize →</span></h2>
-          <ul class="fire-legend" tabindex="0" aria-label="Faixas de idade da detecção. Deslize ou use as setas para visualizar todas.">
-            <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
-            <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
-            <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
-            <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
-          </ul>
-        </section>
-        <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda experimental da distribuição de focos. Deslize ou use as setas para visualizar toda a legenda." hidden>
-          <h2>DISTRIBUIÇÃO EXPERIMENTAL · CÉLULAS DE 50 KM</h2>
-          <span><i class="distribution-highlight"></i> Excesso destacado</span>
-          <span><i class="distribution-other"></i> Demais células</span>
-          <span class="map-legend-note">Ausência de cor não indica ausência de fogo. Sem veredito, o mapa não apresenta células.</span>
-        </section>
-        <section id="thermal-map-legend" class="fire-map-legend map-legend-inline thermal-map-legend" tabindex="0" aria-label="Legenda de anomalia térmica. Deslize ou use as setas para visualizar toda a legenda." hidden>
-          <h2>ANOMALIA TÉRMICA · GOES-19</h2>
-          <span><i class="thermal-active"></i> Ativa na hora mais recente</span>
-          <span><i class="thermal-inactive"></i> Sem detecção na hora mais recente · mais transparente conforme a idade</span>
-          <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Indica áreas com temperatura de superfície elevada, NÃO focos de calor/queimadas individuais.</span>
-        </section>
+        <div id="map-legend-panel" class="map-legend-panel">
+          <div id="map-legend-tabs" class="map-legend-tabs" role="tablist" aria-label="Legendas das camadas" hidden></div>
+          <div id="map-legend-content" role="tabpanel" aria-label="Legenda da inteligência territorial">
+            <div id="territorial-map-legends">
+              <section id="fire-map-legend" class="fire-map-legend" aria-labelledby="fire-legend-heading">
+                <h2 id="fire-legend-heading"><span>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</span><span class="legend-scroll-hint" aria-hidden="true">Deslize →</span></h2>
+                <ul class="fire-legend" tabindex="0" aria-label="Faixas de idade da detecção. Deslize ou use as setas para visualizar todas.">
+                  <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
+                  <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
+                  <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
+                  <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
+                </ul>
+              </section>
+              <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda experimental da distribuição de focos. Deslize ou use as setas para visualizar toda a legenda." hidden>
+                <h2>DISTRIBUIÇÃO EXPERIMENTAL · CÉLULAS DE 50 KM</h2>
+                <span><i class="distribution-highlight"></i> Excesso destacado</span>
+                <span><i class="distribution-other"></i> Demais células</span>
+                <span class="map-legend-note">Ausência de cor não indica ausência de fogo. Sem veredito, o mapa não apresenta células.</span>
+              </section>
+              <section id="thermal-map-legend" class="fire-map-legend map-legend-inline thermal-map-legend" tabindex="0" aria-label="Legenda de anomalia térmica. Deslize ou use as setas para visualizar toda a legenda." hidden>
+                <h2>ANOMALIA TÉRMICA · GOES-19</h2>
+                <span><i class="thermal-active"></i> Ativa na hora mais recente</span>
+                <span><i class="thermal-inactive"></i> Sem detecção na hora mais recente · mais transparente conforme a idade</span>
+                <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Indica áreas com temperatura de superfície elevada, NÃO focos de calor/queimadas individuais.</span>
+              </section>
+            </div>
+            <div id="layer-map-legend" class="map-layer-legend" hidden></div>
+            <p id="map-legend-visibility" class="map-legend-visibility" hidden>Camada oculta no mapa.</p>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -248,21 +258,20 @@
           <section class="control-section" aria-labelledby="fires-period-heading">
             <div class="section-title"><h2 id="fires-period-heading">PERÍODO DE ANÁLISE</h2><span>JANELA MÓVEL</span></div>
             <div class="periods fire-periods" role="group" aria-label="Selecionar período dos focos">
-              <button type="button" data-fire-window="6h" aria-pressed="false"><span class="fire-period-count">—</span><span>6h</span></button>
-              <button type="button" data-fire-window="12h" aria-pressed="false"><span class="fire-period-count">—</span><span>12h</span></button>
-              <button type="button" data-fire-window="24h" aria-pressed="false"><span class="fire-period-count">—</span><span>24h</span></button>
-              <button type="button" data-fire-window="3d" aria-pressed="false"><span class="fire-period-count">—</span><span>3d</span></button>
-              <button type="button" data-fire-window="7d" aria-pressed="true" class="active"><span class="fire-period-count">—</span><span>7d</span></button>
-              <button type="button" data-fire-window="15d" aria-pressed="false"><span class="fire-period-count">—</span><span>15d</span></button>
-              <button type="button" data-fire-window="30d" aria-pressed="false"><span class="fire-period-count">—</span><span>30d</span></button>
-              <button type="button" data-fire-window="90d" aria-pressed="false"><span class="fire-period-count">—</span><span>90d</span></button>
+              <button type="button" data-fire-window="6h" aria-pressed="true" class="active" title="Focos com menos de 6h"><span class="fire-period-count">—</span><span>6h</span></button>
+              <button type="button" data-fire-window="12h" aria-pressed="true" class="active" title="Focos com idade de 6h até menos de 12h"><span class="fire-period-count">—</span><span>12h</span></button>
+              <button type="button" data-fire-window="24h" aria-pressed="true" class="active" title="Focos com idade de 12h até menos de 24h"><span class="fire-period-count">—</span><span>24h</span></button>
+              <button type="button" data-fire-window="3d" aria-pressed="true" class="active" title="Focos com idade de 1d até menos de 3d"><span class="fire-period-count">—</span><span>3d</span></button>
+              <button type="button" data-fire-window="7d" aria-pressed="false" title="Focos com idade de 3d até menos de 7d"><span class="fire-period-count">—</span><span>7d</span></button>
+              <button type="button" data-fire-window="15d" aria-pressed="false" title="Focos com idade de 7d até menos de 15d"><span class="fire-period-count">—</span><span>15d</span></button>
+              <button type="button" data-fire-window="30d" aria-pressed="false" title="Focos com idade de 15d até menos de 30d"><span class="fire-period-count">—</span><span>30d</span></button>
+              <button type="button" data-fire-window="90d" aria-pressed="false" title="Focos com idade de 30d até menos de 90d"><span class="fire-period-count">—</span><span>90d</span></button>
             </div>
-            <button type="button" id="fires-band-only" class="band-toggle" aria-pressed="false">Exibir somente esta faixa</button>
             <p id="fire-counts-status" class="status-message" role="status" aria-live="polite"></p>
             <p id="fires-status" class="status-message" role="status" aria-live="polite">Carregando focos…</p>
             <details class="fire-info">
               <summary aria-label="Informações sobre o período de análise">info</summary>
-              <p>Os botões mostram contagens acumuladas. Para isolar a faixa de idade selecionada, use “Exibir somente esta faixa” ou Ctrl + clique no período; os números dos botões permanecem acumulados.</p>
+              <p>Cada cartão conta uma faixa exclusiva de idade: menos de 6h; 6h a menos de 12h; 12h a menos de 24h; 1d a menos de 3d; 3d a menos de 7d; 7d a menos de 15d; 15d a menos de 30d; e 30d a menos de 90d. Toque nos cartões para combinar as faixas desejadas; toque novamente para desativá-las. Os números não dependem das faixas selecionadas.</p>
               <p>Períodos e idades terminam na última atualização, não no horário atual. A janela de 90 dias pode consumir mais dados e memória.</p>
               <p>Fonte: INPE BDQueimadas, com arquivos mensais, diários e registros de 10 minutos conciliados por sensor, horário e coordenadas exatos. Registros podem chegar com atraso ou ser revisados; ausência de focos não comprova ausência de fogo.</p>
             </details>

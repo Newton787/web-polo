@@ -37,10 +37,14 @@ O cabeçalho usa `assets/img/polo-amazonia-logo.png` e o favicon usa
 `assets/img/polo-amazonia-icon.png`. São versões reduzidas dos PNGs transparentes
 fornecidos. Não distorcer nem recortar as marcas; preservar
 os originais.
+No computador, `assets/img/polo-map-logo.png` aparece no canto superior direito
+do mapa sem interceptar interações; a marca não é exibida no celular.
 
 ## Componentes existentes
 
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- A navegação territorial apresenta um botão “+” vermelho na mesma linha do
+  caminho. O botão permanece acessível quando o caminho rola.
 - O rodapé abre o diálogo “Sobre o criador”, com apresentação, imagem fornecida
   e link externo. O diálogo é rolável em telas pequenas e pode ser fechado pelo
   botão ou pela tecla Escape.
@@ -70,10 +74,32 @@ os originais.
   referência; a base cartográfica permanece fixa. A camada fixa Inteligência territorial
   controla a visibilidade e a opacidade da análise selecionada nas abas, preservando
   essas escolhas ao trocar de análise. Os limites de navegação, recortes e estatísticas
-  não são alterados. O catálogo organiza as camadas em seções expansíveis de
-  vetoriais, imagens NRT e imagens de satélite. A busca abre as seções correspondentes
-  e, ao ser limpa, restaura os estados anteriores. O catálogo permanece aberto até
-  ser fechado; no celular, flutua sobre o próprio gerenciador.
+  não são alterados. O catálogo apresenta cartões em três colunas, com tipo e
+  estado da camada, em seções expansíveis de vetoriais, imagens NRT, meteorologia e imagens de
+  satélite. O GOES-19 Canal 13 fica na seção de meteorologia junto ao vento;
+  os outros produtos GOES-19 permanecem em imagens NRT. As miniaturas GOES-19
+  são recortes ilustrativos estáticos de 10/12/2026
+  às 18h20 UTC, obtidos do NASA GIBS / NOAA GOES-19. As miniaturas Sentinel-2
+  e vento também são ilustrativas; as demais são esquemáticas. Nenhuma representa condições
+  atuais. A busca abre as seções correspondentes
+  e, ao ser limpa, restaura os estados anteriores. O catálogo fecha pelo botão,
+  por Escape ou ao clicar fora; adicionar uma camada mantém o catálogo aberto.
+  No celular, flutua sobre o próprio gerenciador.
+- Vento a 10 m: previsão GFS/NOAA distribuída pelo PacIOOS/ERDDAP, processada
+  na publicação do site e atualizada aproximadamente a cada hora com cache
+  compartilhado; o navegador consulta o arquivo publicado ao adicionar a camada
+  e verifica atualizações a cada hora enquanto visível. Apresenta
+  nove quadros em intervalos de três horas, do horário de grade mais recente até
+  24 horas depois. A grade original de 0,5° é amostrada a 1° sobre a região,
+  com interpolação visual entre pontos; cores indicam velocidade em m/s.
+  Partículas indicam direção e velocidade relativa, não trajetórias reais ou
+  transporte de fumaça. Com movimento reduzido, são exibidos traços estáticos.
+  A navegação do mapa é limitada à América do Sul e entorno (60°S–20°N,
+  95°O–25°O), cobertos pela grade de vento. O zoom mínimo é ajustado à dimensão
+  do mapa para manter a área visível dentro dessa cobertura.
+  A validade do quadro e falhas de atualização permanecem visíveis. Após quatro
+  horas sem atualização, a camada informa indisponibilidade em vez de mostrar
+  silenciosamente uma previsão antiga.
 - A camada Sentinel-2 de cor natural mostra a cena mais recente de cada
   quadrícula encontrada nos últimos 90 dias com até 20% de nuvens na cena,
   independentemente do player. O filtro usa o percentual da cena inteira, não
@@ -90,17 +116,31 @@ os originais.
 - As três imagens GOES-East do NASA GIBS compartilham a mesma linha do tempo:
   um único player aparece abaixo de “Adicionar camada” enquanto houver pelo menos
   uma camada temporal. As barras mostram um indicador de estado e não repetem o
-  player, com repetição ligada inicialmente. Durante a reprodução, se o
-  gerenciador estiver oculto, o horário do quadro aparece no canto superior
-  direito do mapa; usa o fuso selecionado no cabeçalho. As explicações dos indicadores ficam na descrição de cada camada;
+  player, com repetição ligada inicialmente. O Canal 13 exibe sob a barra a
+  legenda de temperatura de brilho em °C fornecida para o POLO, baseada na
+  [escala NASA GIBS](https://gibs.earthdata.nasa.gov/legends/Clean_Longwave_Infrared_Window_Band_H.png),
+  com aviso de que não representa a temperatura do ar. A legenda do Fire
+  Temperature RGB segue a [orientação NOAA](https://www.star.nesdis.noaa.gov/GOES/documents/QuickGuide_Fire_Temperature_RGB.pdf):
+  interpreta qualitativamente as cores de possíveis focos, sem temperaturas
+  numéricas, e informa as limitações de nuvens e superfícies. No gerenciador, seus
+  elementos ficam em uma linha com rolagem horizontal por toque ou teclado.
+  O horário do quadro
+  GOES aparece na caixa de identificação do mapa sempre que uma camada temporal
+  está visível, inclusive pausada; usa o fuso selecionado no cabeçalho. Em telas
+  estreitas, a caixa mostra apenas o horário, em uma linha rolável quando necessário.
+  As explicações dos indicadores ficam na descrição de cada camada;
   o carregamento não acrescenta mensagens transitórias que mudem a altura do
   player, mas erros continuam visíveis. O intervalo em minutos é selecionado em múltiplos de 10; horas e dias
   aceitam valores de 1 a 60. A velocidade varia de 1x a 7x, limitada pelo tempo
   de carregamento dos quadros. As horas usam o fuso do cabeçalho e o timestamp da requisição é UTC.
   A janela inicial cobre três horas até o último quadro publicado antes da
   margem de 20 minutos; atrasos e lacunas reais podem ser maiores. A disponibilidade
-  é atualizada automaticamente a cada cinco minutos, sem modificar o período
-  selecionado nem interromper a reprodução. O indicador verde indica imagem em
+  é atualizada automaticamente a cada cinco minutos. O botão de acompanhar os
+  quadros mais recentes inicia ativo e em vermelho; nesse modo a janela avança
+  com os novos quadros. Selecionar outro quadro, alterar o período ou iniciar a
+  reprodução desativa o acompanhamento, preservando a janela escolhida. O botão
+  pode religar ou desligar o acompanhamento. A atualização não interrompe a
+  reprodução. O indicador verde indica imagem em
   sincronia com o player, não transmissão sem atraso.
   Durante a troca, o triângulo cinza indica que o próximo quadro está sendo carregado.
   Um triângulo laranja indica quadro ausente; vermelho indica ausência
@@ -221,7 +261,21 @@ os originais.
   como indisponível, não como zero.
 - Painel de focos: satélites, período, ranking territorial, evolução e distribuição
   mensal nessa ordem. O cabeçalho com a marca e navegação territorial permanece fixo.
-- A legenda de idade aparece somente no modo de focos: na base do mapa no computador
+- Cada minicard conta uma faixa exclusiva de idade, com limite inferior inclusivo
+  e superior exclusivo. Os cartões são independentes e podem ser combinados ou
+  desativados; inicialmente estão selecionadas as faixas até menos de 3 dias.
+  Seus números respeitam os filtros de satélite e território, não a seleção de faixas.
+- O painel de legendas fica oculto enquanto o gerenciador está aberto, no computador
+  e no celular. Fechado o gerenciador, apresenta a legenda territorial e ganha abas
+  para as camadas adicionadas; as abas permitem navegação por toque e teclado.
+  No computador, todas as legendas seguem a altura da legenda de focos: título à
+  esquerda na primeira linha e conteúdo centralizado na segunda quando cabe,
+  com rolagem horizontal por toque ou teclado quando necessário. A escala do
+  Canal 13 aparece centralizada abaixo do título; seu aviso fica na linha do
+  título e pode ser rolado quando necessário. A imagem pode ser aberta ampliada.
+  Remover uma camada remove sua aba; camadas ocultas são identificadas por texto.
+  Imagens sem escala temática exibem sua descrição, sem inventar classes.
+  A legenda de idade aparece somente no modo de focos: na base do mapa no computador
   e imediatamente abaixo dele no celular. No celular, ocupa uma linha com rolagem
   horizontal por toque ou teclado. Ao rolar, o mapa e a legenda encolhem até 45%
   da tela e permanecem fixos abaixo do cabeçalho; o painel continua rolando.

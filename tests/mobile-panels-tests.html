@@ -28,6 +28,44 @@
         const layersEyebrow = layers.querySelector(".layers-body > .eyebrow");
         const invite = doc.querySelector(".polo-scroll-trigger");
         await waitFor(() => viewport.classList.contains("is-mobile-ready"));
+        const mapLogo = doc.querySelector(".map-logo");
+        assert(win.getComputedStyle(mapLogo).display === "none",
+          "A logo sobre o mapa deve ficar oculta no celular.");
+        await waitFor(() => doc.querySelector(".territory-add-filter"));
+        const addTerritory = doc.querySelector(".territory-add-filter");
+        frame.style.width = "320px";
+        await waitFor(() => win.innerWidth === 320);
+        const breadcrumb = doc.getElementById("territory-breadcrumb");
+        const addRect = addTerritory.getBoundingClientRect();
+        const breadcrumbRect = breadcrumb.getBoundingClientRect();
+        const rootRect = breadcrumb.firstElementChild.getBoundingClientRect();
+        const contextRect = breadcrumb.parentElement.getBoundingClientRect();
+        assert(addTerritory.textContent === "+" &&
+          addTerritory.getAttribute("aria-label") === "Adicionar filtro territorial" &&
+          win.getComputedStyle(addTerritory.querySelector(".territory-add-icon")).color === "rgb(255, 82, 82)" &&
+          addRect.left >= contextRect.left - 1 && addRect.right <= contextRect.right + 1 &&
+          Math.abs(breadcrumbRect.right - addRect.left) <= 1 && addRect.left - rootRect.right <= 1 &&
+          addRect.top < rootRect.bottom && addRect.bottom > rootRect.top &&
+          breadcrumb.scrollWidth <= breadcrumb.clientWidth,
+        "No celular estreito, + deve ficar ao lado de Amazônia Legal sem cobrir o caminho.");
+        const longPath = doc.createElement("span");
+        longPath.textContent = " › Um caminho territorial comprido para verificar a rolagem";
+        longPath.style.cssText = "flex: none; white-space: nowrap";
+        breadcrumb.append(longPath);
+        const longPathRect = breadcrumb.getBoundingClientRect();
+        const longAddRect = addTerritory.getBoundingClientRect();
+        assert(breadcrumb.scrollWidth > breadcrumb.clientWidth &&
+          longPathRect.right <= longAddRect.left + 1 && longAddRect.right <= contextRect.right + 1,
+        "Um caminho longo deve rolar sem cobrir o botão +.");
+        longPath.remove();
+        addTerritory.click();
+        assert(!doc.getElementById("territory-menu").hidden && addTerritory.getAttribute("aria-expanded") === "true",
+          "O botão móvel deve abrir o menu territorial.");
+        doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        assert(doc.getElementById("territory-menu").hidden && doc.activeElement === addTerritory,
+          "Escape deve fechar o menu e devolver o foco ao botão.");
+        frame.style.width = "390px";
+        await waitFor(() => win.innerWidth === 390);
         const creatorOpen = doc.getElementById("creator-open");
         const creatorDialog = doc.getElementById("creator-dialog");
         creatorOpen.focus();
@@ -45,6 +83,20 @@
         assert([...doc.querySelectorAll("#painel-territorial button")].map((button) => button.id).join(",") ===
           "mode-fires,mode-thermal,mode-anomaly",
         "A anomalia térmica deve ficar ao lado de focos de calor.");
+        const period12Label = doc.querySelector('[data-fire-window="12h"]');
+        assert(period12Label.lastElementChild.textContent === "12h" &&
+          period12Label.title.includes("6h até menos de 12h"),
+        "O cartão 12h deve manter o rótulo padronizado e identificar sua faixa.");
+        const periodCards = [...doc.querySelectorAll("[data-fire-window]")];
+        assert(!doc.getElementById("fires-band-only") &&
+          periodCards.slice(0, 4).every((card) => card.getAttribute("aria-pressed") === "true") &&
+          periodCards.slice(4).every((card) => card.getAttribute("aria-pressed") === "false"),
+        "O filtro móvel deve iniciar com as faixas até 3d ativas e sem o botão de faixa isolada.");
+        period12Label.click();
+        assert(period12Label.getAttribute("aria-pressed") === "false" &&
+          periodCards[0].getAttribute("aria-pressed") === "true",
+        "Desativar uma faixa no celular não deve desativar as demais.");
+        period12Label.click();
         const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
         const activeMarker = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
         const inactiveMarker = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
@@ -63,6 +115,25 @@
         assert(win.getComputedStyle(doc.getElementById("reference-clock")).display === "none" &&
           win.getComputedStyle(doc.getElementById("time-zone")).display !== "none",
         "No celular, apenas o relógio deve ser ocultado.");
+        const mapHeading = doc.querySelector(".map-heading");
+        const goesClock = doc.getElementById("goes-map-clock");
+        assert(goesClock.parentElement === mapHeading && win.getComputedStyle(mapHeading).display === "none",
+          "O horário GOES deve ficar dentro da identificação, oculta no celular sem quadro.");
+        goesClock.textContent = "Disponibilidade não atualizada · Sem imagem · Manaus · sexta-feira, 11 de dezembro de 2026 às 05:20:00";
+        goesClock.hidden = false;
+        frame.style.width = "320px";
+        await waitFor(() => win.innerWidth === 320);
+        assert(win.getComputedStyle(mapHeading).display !== "none" &&
+          win.getComputedStyle(goesClock).whiteSpace === "nowrap" &&
+          goesClock.scrollWidth > goesClock.clientWidth && mapHeading.getBoundingClientRect().right <= 320 &&
+          win.getComputedStyle(doc.getElementById("map-place")).display === "none",
+        "No celular estreito, a data deve permanecer em uma linha rolável dentro da caixa, sem repetir o território.");
+        goesClock.scrollLeft = goesClock.scrollWidth;
+        assert(goesClock.scrollLeft > 0 && goesClock.tabIndex === 0,
+          "A linha longa deve permitir rolagem horizontal e acesso por teclado.");
+        goesClock.hidden = true;
+        frame.style.width = "390px";
+        await waitFor(() => win.innerWidth === 390);
         assert(!territory.inert && layers.inert, "Painel territorial deve iniciar ativo.");
         assert(!doc.querySelector(".mobile-panel-switch"), "Não deve haver botões de alternância.");
         assert(win.getComputedStyle(invite.parentElement).backgroundColor ===
@@ -102,6 +173,8 @@
           "O convite não deve acompanhar o deslocamento lateral.");
         dispatch(invite, "touchend", 130, 30);
         assert(!layers.inert && territory.inert, "Deslizar à direita deve abrir camadas.");
+        assert(doc.getElementById("map-legend-panel").hidden,
+          "O painel de legendas deve ficar oculto com o gerenciador móvel aberto.");
         assert(labelTrack.classList.contains("is-layers"), "O convite deve identificar o painel de camadas.");
         const analysisCard = doc.querySelector('.layer-card[data-layer-id="territorial"]');
         const analysisRange = analysisCard.querySelector(".layer-opacity");
@@ -109,6 +182,12 @@
         const analysisPanes = ["fire", "anomaly", "thermal"].map((name) => doc.querySelector(`.leaflet-${name}-pane`));
         const boundaryPane = doc.querySelector(".leaflet-territory-pane");
         assert(!analysisCard.querySelector(".layer-remove"), "A análise territorial não deve poder ser removida.");
+        const legendMarks = [...analysisCard.querySelectorAll(".layer-sphere-mark")].map((mark) => mark.getBoundingClientRect());
+        assert(legendMarks.length === 8 &&
+          Math.abs(legendMarks[0].left - legendMarks[2].left) < 1 &&
+          Math.abs(legendMarks[1].left - legendMarks[3].left) < 1 &&
+          legendMarks[2].top > legendMarks[0].top,
+        "As faixas da legenda devem manter os marcadores alinhados em colunas.");
         analysisRange.value = "40";
         analysisRange.dispatchEvent(new win.Event("input", { bubbles: true }));
         assert(analysisPanes.every((pane) => pane.style.opacity === "0.4") && boundaryPane.style.opacity === "",
@@ -152,12 +231,18 @@
           addLayer.getAttribute("aria-expanded") === "true" &&
           doc.activeElement !== doc.getElementById("layers-search"),
         "No celular, o catálogo deve flutuar no gerenciador sem abrir o teclado.");
+        const catalogGrid = catalog.querySelector(".layers-catalog-items");
+        assert(win.getComputedStyle(catalogGrid).gridTemplateColumns.split(" ").length === 3 &&
+          catalogGrid.scrollWidth <= catalogGrid.clientWidth,
+        "Os cartões devem caber em três colunas no catálogo móvel.");
         doc.getElementById("layers-catalog-close").click();
         assert(catalog.hidden && addLayer.getAttribute("aria-expanded") === "false",
           "O X deve fechar o catálogo no celular.");
         addLayer.click();
         doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"]').click();
         await waitFor(() => doc.querySelector('.layer-card[data-layer-id="sentinel2"]'));
+        assert(doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"] .layers-catalog-state').textContent === "Adicionada",
+          "O catálogo móvel deve indicar a camada adicionada.");
         const sentinelCard = doc.querySelector('.layer-card[data-layer-id="sentinel2"]');
         const sentinelStatus = doc.getElementById("sentinel-map-status");
         assert(!sentinelStatus.hidden && sentinelStatus.textContent.includes("fora da escala") &&
@@ -167,10 +252,25 @@
         assert(sentinelStatus.hidden, "Ocultar a Sentinel deve retirar o aviso do mapa.");
         sentinelCard.querySelector(".layer-visibility").click();
         assert(!sentinelStatus.hidden, "Religar a Sentinel deve restaurar o aviso de escala.");
+        doc.getElementById("layers-catalog-close").click();
+        invite.click();
+        const sentinelTab = doc.querySelector('#map-legend-tabs [data-layer-id="sentinel2"]');
+        assert(!doc.getElementById("map-legend-panel").hidden && sentinelTab,
+          "A camada adicionada deve ganhar uma aba no mapa ao fechar o gerenciador móvel.");
+        sentinelTab.click();
+        assert(doc.getElementById("layer-map-legend").textContent.includes("Sentinel-2") &&
+          !doc.getElementById("layer-map-legend").hidden,
+        "A aba móvel deve mostrar a descrição da imagem Sentinel-2.");
+        const sentinelLegend = doc.getElementById("layer-map-legend");
+        const sentinelRow = sentinelLegend.querySelector(".map-layer-legend-content");
+        assert(sentinelLegend.querySelector("h2").getBoundingClientRect().bottom <= sentinelRow.getBoundingClientRect().top &&
+          sentinelRow.scrollWidth > sentinelRow.clientWidth && sentinelRow.tabIndex === 0 &&
+          sentinelLegend.getBoundingClientRect().height <= 75,
+        "A descrição móvel deve ocupar duas linhas compactas com rolagem horizontal acessível.");
+        invite.click();
         sentinelCard.querySelector(".layer-remove").click();
         assert(sentinelStatus.hidden && !doc.querySelector('.layer-card[data-layer-id="sentinel2"]'),
           "Remover a Sentinel deve limpar a camada e o aviso.");
-        doc.getElementById("layers-catalog-close").click();
         invite.click();
         assert(!territory.inert && layers.inert, "O convite deve abrir o painel territorial.");
         swipe(invite, 30, 30, 150, 30);
@@ -191,6 +291,8 @@
         assert(!layers.inert, "Deslizar à esquerda também deve abrir camadas.");
         swipe(layers, 30, 30, 150, 30);
         assert(!territory.inert, "Deslizar à direita também deve voltar ao território.");
+        assert(!doc.getElementById("map-legend-panel").hidden,
+          "A legenda deve voltar ao fechar o gerenciador móvel.");
         swipe(territory, 30, 30, 65, 30);
         assert(!territory.inert, "Um deslize curto não deve trocar o painel.");
         swipe(territory, 30, 30, 40, 180);
@@ -224,12 +326,53 @@
         "O título e a linha devem permanecer visíveis no desktop.");
         assert(win.getComputedStyle(doc.getElementById("reference-clock")).display !== "none",
           "O relógio deve permanecer visível no desktop.");
+        const mapLegendPanel = doc.getElementById("map-legend-panel");
+        const fireMapLegend = doc.getElementById("fire-map-legend");
+        const referenceLegendHeight = fireMapLegend.getBoundingClientRect().height;
+        const referencePanelHeight = mapLegendPanel.getBoundingClientRect().height;
+        for (const [mode, id] of [["thermal", "thermal-map-legend"], ["anomaly", "anomaly-map-legend"]]) {
+          doc.getElementById(`mode-${mode}`).click();
+          const legend = doc.getElementById(id);
+          const heading = legend.querySelector("h2").getBoundingClientRect();
+          const firstItem = legend.querySelector(":scope > span").getBoundingClientRect();
+          assert(legend.getBoundingClientRect().height === referenceLegendHeight &&
+            mapLegendPanel.getBoundingClientRect().height === referencePanelHeight &&
+            Math.abs(heading.left - legend.getBoundingClientRect().left - 12) < 1 &&
+            heading.bottom <= firstItem.top,
+          "As legendas territoriais devem manter a altura e as duas linhas da legenda de focos.");
+          if (legend.scrollWidth > legend.clientWidth) {
+            legend.scrollLeft = legend.scrollWidth;
+            assert(legend.scrollLeft > 0 &&
+              legend.querySelector(".map-legend-note").getBoundingClientRect().right <= legend.getBoundingClientRect().right + 1,
+            "A rolagem da legenda territorial deve alcançar a nota completa.");
+          }
+        }
+        doc.getElementById("mode-fires").click();
+        const territorialVisibility = doc.querySelector('.layer-card[data-layer-id="territorial"] .layer-visibility');
+        territorialVisibility.click();
+        assert(!doc.getElementById("map-legend-visibility").hidden &&
+          mapLegendPanel.getBoundingClientRect().height === referencePanelHeight,
+        "O aviso de camada oculta deve permanecer visível sem alterar a altura da legenda.");
+        doc.querySelector('.layer-card[data-layer-id="territorial"] .layer-visibility').click();
+        goesClock.hidden = false;
+        assert(win.getComputedStyle(mapHeading).display !== "none" &&
+          win.getComputedStyle(doc.getElementById("map-place")).display !== "none" &&
+          win.getComputedStyle(goesClock).whiteSpace === "nowrap",
+        "No desktop, a data GOES deve compartilhar a caixa com o território em uma linha.");
+        goesClock.hidden = true;
         const map = doc.getElementById("map");
         const toggle = doc.getElementById("layers-toggle");
         const drawer = doc.getElementById("layers-drawer");
         const closedWidth = map.getBoundingClientRect().width;
         const buttonRect = toggle.getBoundingClientRect();
         const mapRect = map.getBoundingClientRect();
+        await waitFor(() => mapLogo.complete);
+        const logoRect = mapLogo.getBoundingClientRect();
+        assert(mapLogo.naturalWidth > 0 && win.getComputedStyle(mapLogo).display !== "none" &&
+          win.getComputedStyle(mapLogo).pointerEvents === "none" &&
+          Math.abs(mapRect.top + 24 - logoRect.top) < 1 &&
+          Math.abs(mapRect.right - 24 - logoRect.right) < 1,
+        "A logo fornecida deve aparecer no canto superior direito do mapa no desktop sem bloquear interações.");
         const colorProbe = doc.createElement("span");
         doc.body.append(colorProbe);
         const selectedMode = doc.querySelector(".view-modes button.active");
@@ -241,6 +384,8 @@
           Math.abs(buttonRect.top + buttonRect.height / 2 - (mapRect.top + mapRect.height / 2)) < 1,
         "O botão desktop deve ser circular e centralizado na altura do mapa.");
         toggle.click();
+        assert(doc.getElementById("map-legend-panel").hidden,
+          "O painel de legendas deve ficar oculto com o gerenciador desktop aberto.");
         await waitFor(() => Math.abs(map.getBoundingClientRect().width -
           (closedWidth - drawer.getBoundingClientRect().width)) < 2);
         assert(!layers.inert && toggle.getAttribute("aria-expanded") === "true" &&
@@ -301,14 +446,13 @@
         await waitFor(() => Math.abs(map.getBoundingClientRect().width - 411) < 2);
         toggle.click();
         await waitFor(() => Math.abs(map.getBoundingClientRect().width - 120) < 2);
-        const legend = doc.querySelector(".fire-legend");
-        const narrowButton = toggle.getBoundingClientRect();
-        const narrowLegend = doc.getElementById("fire-map-legend").getBoundingClientRect();
-        assert(legend.scrollWidth > legend.clientWidth && win.getComputedStyle(legend).overflowX === "auto" &&
-          narrowLegend.top > narrowButton.bottom,
-        "No desktop estreito, a legenda deve permitir rolagem sem cobrir o botão.");
+        assert(doc.getElementById("map-legend-panel").hidden,
+          "No desktop estreito, o gerenciador aberto também deve ocultar a legenda.");
         assert(win.getComputedStyle(doc.querySelector(".map-heading")).display === "none",
           "O título não deve sobrepor os controles no mapa estreito.");
+        toggle.click();
+        assert(!doc.getElementById("map-legend-panel").hidden,
+          "Fechar o gerenciador no desktop estreito deve restaurar a legenda.");
         frame.style.width = "390px";
         await waitFor(() => layers.parentElement === track);
         assert(!territory.inert && layers.inert, "O retorno ao celular deve restaurar o território.");

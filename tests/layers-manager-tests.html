@@ -3,6 +3,11 @@
 <head><meta charset="utf-8"><title>POLO layers manager tests</title></head>
 <body>
   <output id="result">RUNNING</output>
+  <div id="map-legend-panel"><div id="map-legend-tabs" role="tablist"></div>
+    <div id="map-legend-content"><div id="territorial-map-legends">Legenda territorial</div>
+      <div id="layer-map-legend"></div><p id="map-legend-visibility" hidden></p>
+    </div>
+  </div>
   <aside id="layers-panel">
     <button id="layers-add" disabled aria-expanded="false">Adicionar camada</button>
     <div id="layers-list"></div>
@@ -16,7 +21,7 @@
     </section>
   </aside>
   <script type="module">
-    import { initLayersManager } from "../assets/js/layers-manager.js?v=25";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=45";
     import { createTemporalLayerControls } from "../assets/js/temporal-layer-controls.js?v=1";
     import { getTimeZone, setTimeZone } from "../assets/js/time-zone.js";
 
@@ -80,6 +85,11 @@
 
     try {
       const manager = initLayersManager(map, L, [base], territorial);
+      const legendTabs = document.getElementById("map-legend-tabs");
+      const mapLegend = document.getElementById("layer-map-legend");
+      const legendTab = (id) => legendTabs.querySelector(`[data-layer-id="${id}"]`);
+      assert(legendTabs.hidden && !document.getElementById("territorial-map-legends").hidden,
+        "Sem camadas adicionadas, a legenda territorial deve permanecer sem abas.");
       const territorialCard = card("territorial");
       assert(!territorialCard.querySelector(".layer-remove, .layer-drag-handle") &&
         territorialCard.querySelector(".layer-card-title").textContent === "Inteligência territorial",
@@ -124,24 +134,90 @@
         "Religar deve restaurar a última opacidade.");
       document.getElementById("layers-add").click();
       assert(!document.getElementById("layers-catalog").hidden, "O catálogo deve abrir.");
+      const catalog = document.getElementById("layers-catalog");
+      const addButton = document.getElementById("layers-add");
+      document.getElementById("layers-search").click();
+      assert(!catalog.hidden, "Clicar dentro do catálogo não deve fechá-lo.");
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      let outsideClicked = false;
+      outside.addEventListener("click", (event) => { outsideClicked = true; event.stopPropagation(); });
+      outside.focus();
+      outside.click();
+      assert(catalog.hidden && addButton.getAttribute("aria-expanded") === "false" &&
+        outsideClicked && document.activeElement === outside,
+      "Clicar fora deve fechar o catálogo sem impedir a ação nem roubar o foco.");
+      outside.remove();
+      addButton.click();
+      addButton.click();
+      assert(catalog.hidden, "O botão de adicionar deve continuar alternando o catálogo.");
+      addButton.click();
+      catalog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      assert(catalog.hidden && document.activeElement === addButton, "Escape deve fechar e restaurar o foco.");
+      addButton.click();
       const group = (id) => document.querySelector(`#layers-catalog-items details[data-category="${id}"]`);
       assert(group("vector").querySelector('[data-layer-id="tis"]') &&
         group("nrt").querySelector('[data-layer-id="goes19-geocolor"]') &&
+        group("nrt").querySelector('[data-layer-id="goes19-firetemp"]') &&
+        group("weather").querySelector('[data-layer-id="vento"]') &&
+        group("weather").querySelector('[data-layer-id="goes19-band13"]') &&
+        !group("nrt").querySelector('[data-layer-id="goes19-band13"]') &&
         group("satellite").querySelector('[data-layer-id="sentinel2"]'),
-      "O catálogo deve separar camadas vetoriais, imagens NRT e imagens de satélite.");
+      "O catálogo deve separar limites, imagens NRT, meteorologia e imagens de satélite.");
+      assert(item("tis").querySelector(".layers-catalog-preview svg") &&
+        item("tis").querySelector(".layers-catalog-state").textContent === "Adicionar" &&
+        item("sentinel2").textContent.includes("Sentinel-2 · cena recente"),
+      "Os cartões devem identificar visualmente o tipo e a ação disponível.");
+      const nrtImages = ["goes19-geocolor", "goes19-firetemp", "goes19-band13"]
+        .map((id) => item(id).querySelector(".layers-catalog-preview img"));
+      assert(nrtImages.every(Boolean) && item("goes19-band13").textContent.includes("GOES-East · temporal"),
+        "O Canal 13 deve preservar sua miniatura e identificação temporal em Meteorologia.");
+      assert(nrtImages.length === 3 && new Set(nrtImages.map((image) => image.src)).size === 3,
+        "Cada produto NRT deve ter sua própria miniatura ilustrativa.");
+      await waitFor(() => nrtImages.every((image) => image.complete));
+      assert(nrtImages.every((image) => image.naturalWidth > 0),
+        "As miniaturas NRT devem estar disponíveis localmente.");
+      const sentinelImage = item("sentinel2").querySelector(".layers-catalog-preview img");
+      assert(sentinelImage && sentinelImage.src.includes("sentinel2-thumbnail.jpg"),
+        "A camada Sentinel-2 deve exibir sua miniatura ilustrativa.");
+      await waitFor(() => sentinelImage.complete);
+      assert(sentinelImage.naturalWidth > 0, "A miniatura Sentinel-2 deve estar disponível localmente.");
+      const windImage = item("vento").querySelector(".layers-catalog-preview img");
+      assert(windImage && windImage.src.includes("vento-thumbnail.jpg"),
+        "A camada de vento deve exibir sua miniatura ilustrativa.");
+      await waitFor(() => windImage.complete);
+      assert(windImage.naturalWidth > 0, "A miniatura de vento deve estar disponível localmente.");
       group("satellite").open = false;
       item("tis").click();
       await waitFor(() => card("tis"));
-      assert(!document.getElementById("layers-catalog").hidden && item("tis").disabled,
+      assert(!document.getElementById("layers-catalog").hidden && item("tis").disabled &&
+        item("tis").querySelector(".layers-catalog-state").textContent === "Adicionada",
         "Adicionar deve manter o catálogo aberto e impedir duplicatas.");
       item("ucs").click();
       await waitFor(() => card("ucs"));
+      assert(!legendTabs.hidden && legendTabs.querySelectorAll('[role="tab"]').length === 3 &&
+        legendTab("territorial").getAttribute("aria-selected") === "true",
+      "As camadas adicionadas devem criar abas sem substituir a legenda selecionada.");
+      legendTab("ucs").click();
+      assert(document.getElementById("territorial-map-legends").hidden && !mapLegend.hidden &&
+        mapLegend.textContent.includes("Federal") && mapLegend.textContent.includes("Municipal") &&
+        legendTab("ucs").getAttribute("aria-selected") === "true",
+      "Selecionar unidades de conservação deve mostrar suas esferas.");
+      assert(mapLegend.querySelector(".map-layer-legend-heading").textContent.includes("Unidades de conservação") &&
+        mapLegend.querySelector(".map-layer-legend-content").tabIndex === 0 &&
+        mapLegend.querySelectorAll(".map-layer-legend-items span").length === 3,
+      "A legenda vetorial deve ter título e conteúdo rolável sem perder as esferas.");
+      legendTab("ucs").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      assert(legendTab("tis").getAttribute("aria-selected") === "true" &&
+        mapLegend.textContent.includes("Terras indígenas") && document.activeElement === legendTab("tis"),
+      "As abas devem permitir troca pelo teclado e apresentar a legenda correspondente.");
       assert(card("ucs").querySelector(".layer-swatch").classList.contains("is-composite") &&
         !card("tis").querySelector(".layer-swatch").classList.contains("is-composite"),
       "Somente a camada com legenda composta deve usar o ícone de quadrados sobrepostos.");
       const tiInfoButton = card("tis").querySelector(".layer-swatch");
       tiInfoButton.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5, isPrimary: true, button: 0, bubbles: true }));
       tiInfoButton.click();
+      assert(catalog.hidden, "Clicar em controles de camadas também deve fechar o catálogo.");
       assert(tiInfoButton.getAttribute("aria-expanded") === "true" &&
         !card("tis").querySelector(".layer-description").hidden &&
         card("tis").querySelector(".layer-description").textContent.includes("terras indígenas") &&
@@ -213,9 +289,13 @@
         "Religar pelo botão deve restaurar a opacidade anterior ao zero.");
       visibility.click();
       assert(!selected.has(tiLayer), "Ocultar deve retirar a camada do mapa.");
+      assert(!document.getElementById("map-legend-visibility").hidden,
+        "A legenda deve avisar quando sua camada está oculta.");
       visibility.click();
       assert(selected.has(tiLayer) && tiLayer.style.opacity === 0.5,
         "Mostrar deve restaurar a camada e sua opacidade.");
+      assert(document.getElementById("map-legend-visibility").hidden,
+        "O aviso de camada oculta deve desaparecer ao mostrá-la.");
       const ucLayer = [...selected].find((layer) => layer.options?.pane === "reference-ucs");
       const federal = [...card("ucs").querySelectorAll(".layer-sphere")].find((button) => button.textContent === "Federal");
       federal.click();
@@ -239,6 +319,7 @@
         "Religar a base deve restaurar sua opacidade.");
 
       const search = document.getElementById("layers-search");
+      addButton.click();
       search.value = "sentinel";
       search.dispatchEvent(new Event("input", { bubbles: true }));
       assert(group("satellite").open && !group("satellite").hidden && group("vector").hidden && item("sentinel2"),
@@ -265,6 +346,10 @@
         card("municipios").querySelector(".layer-description").textContent.includes("Limites municipais"),
       "Adicionar outra camada deve preservar descrições abertas e incluir a descrição dos municípios.");
       card("tis").querySelector('button[aria-label^="Remover"]').click();
+      assert(!legendTab("tis") && legendTab("territorial").getAttribute("aria-selected") === "true" &&
+        !document.getElementById("territorial-map-legends").hidden,
+      "Ao remover a camada selecionada, a aba desaparece e a legenda territorial retorna.");
+      addButton.click();
       search.value = "";
       search.dispatchEvent(new Event("input", { bubbles: true }));
       item("tis").click();

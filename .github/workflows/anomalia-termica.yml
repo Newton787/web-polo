@@ -60,6 +60,17 @@ jobs:
           restore-keys: ${{ runner.os }}-noaa-fdc-v2-
       - name: Processar anomalia térmica
         run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir _site/data/live
+      - name: Definir hora do cache de vento
+        id: vento-hora
+        run: echo "hora=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+      - name: Restaurar previsão de vento
+        uses: actions/cache@v4
+        with:
+          path: data/cache/vento.json
+          key: ${{ runner.os }}-vento-v2-${{ steps.vento-hora.outputs.hora }}
+      - name: Atualizar previsão de vento
+        continue-on-error: true
+        run: python scripts/etl_vento.py --output _site/data/live/vento.json --cache data/cache/vento.json
       - name: Salvar histórico incremental GOES-19
         if: ${{ always() && !cancelled() && hashFiles('data/cache/noaa-thermal-v2.sqlite') != '' }}
         uses: actions/cache/save@v4

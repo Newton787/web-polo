@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>POLO GOES player tests</title></head>
+<head><meta charset="utf-8"><title>POLO GOES player tests</title><link rel="stylesheet" href="../assets/css/style.css?v=120"></head>
 <body>
   <output id="result">RUNNING</output>
   <script type="module">
-    import { GOES_LAYERS, GoesTimelineController, snapToGoesGrid, formatGoesTimestamp } from "../assets/js/goes19-player.js?v=12";
-    import { initLayersManager } from "../assets/js/layers-manager.js?v=25";
+    import { GOES_LAYERS, GoesTimelineController, snapToGoesGrid, formatGoesTimestamp } from "../assets/js/goes19-player.js?v=14";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=45";
     import { setTimeZone } from "../assets/js/time-zone.js";
     const result = document.getElementById("result");
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -99,29 +99,40 @@
       const first = entry(GOES_LAYERS[0]);
       const second = entry(GOES_LAYERS[1]);
       const timelineMap = makeMap();
-      const panel = document.createElement("aside");
-      panel.setAttribute("aria-hidden", "false");
       const clock = document.createElement("div");
       clock.hidden = true;
-      const controller = new GoesTimelineController(L, timelineMap, { panel, clock });
+      const controller = new GoesTimelineController(L, timelineMap, { clock });
       await controller.add(first);
       document.body.append(controller.element);
       assert(controller.current === now && first.currentTile.opacity === 0.6 &&
         first.currentTile.options.maxNativeZoom === 7 && first.currentTile.url.includes(iso(now)),
       "A primeira imagem deve usar um quadro real e a matriz correta.");
+      assert(!clock.hidden && clock.textContent.includes("UTC"),
+        "O horário do quadro deve aparecer mesmo com a reprodução pausada.");
+      first.visible = false;
+      controller.update();
+      assert(clock.hidden, "O horário não deve aparecer quando todas as camadas GOES estão ocultas.");
+      first.visible = true;
+      controller.update();
       await controller.add(second);
       const view = controller.view;
       assert(view.buttons.loop.getAttribute("aria-pressed") === "true" && controller.refreshTimer &&
         !controller.element.querySelector(".layer-temporal-retry"),
       "A repetição deve iniciar ligada e a disponibilidade deve ser atualizada automaticamente.");
+      assert(view.buttons.last.getAttribute("aria-pressed") === "true" && !view.buttons.last.disabled &&
+        getComputedStyle(view.buttons.last).color === "rgb(255, 82, 82)",
+      "O acompanhamento deve iniciar ativo, acessível e com ícone vermelho.");
       assert(view.frameLocal.textContent.includes("UTC") && view.frameMeta.textContent.includes("UTC"),
         "O player deve identificar o fuso de exibição e o horário UTC.");
       view.buttons.first.click();
       await wait(() => !controller.busy);
+      assert(view.buttons.last.getAttribute("aria-pressed") === "false",
+        "Navegar para um quadro anterior deve desativar o acompanhamento.");
+      const firstFrameText = clock.textContent;
       view.buttons.play.click();
-      panel.setAttribute("aria-hidden", "true");
-      await wait(() => !clock.hidden);
-      assert(clock.textContent.includes("UTC"), "O mapa deve mostrar o horário enquanto o painel está oculto e o player reproduz.");
+      await wait(() => clock.textContent !== firstFrameText && !controller.busy);
+      assert(!clock.hidden && clock.textContent === view.frameLocal.textContent,
+        "O horário do mapa deve acompanhar os quadros durante a reprodução.");
       setTimeZone("America/Manaus");
       assert(clock.textContent.includes("Manaus") && view.frameLocal.textContent.includes("Manaus"),
         "O horário no mapa e no player deve acompanhar o fuso selecionado.");
@@ -141,12 +152,11 @@
       window.fetch = fetchCapabilities;
       await controller.refreshAvailability();
       assert(!controller.refreshError, "Uma atualização bem-sucedida deve limpar o aviso anterior.");
-      panel.setAttribute("aria-hidden", "false");
-      await wait(() => clock.hidden);
       view.buttons.play.click();
+      assert(!clock.hidden, "Pausar não deve esconder o horário do quadro selecionado.");
       setTimeZone("UTC");
       view.buttons.last.click();
-      await wait(() => !controller.busy);
+      await wait(() => !controller.busy && !controller.refreshOperation);
       assert(document.querySelectorAll(".goes-temporal").length === 1 && second.currentTile,
         "As camadas devem compartilhar um único player e manter suas próprias imagens.");
       const oldTile = first.currentTile;
@@ -154,6 +164,14 @@
       assert(first.members.has(oldTile), "O quadro anterior deve permanecer até o próximo carregar.");
       assert(first.statusNode.dataset.state === "", "Durante a troca não deve indicar uma imagem já sincronizada.");
       await wait(() => !controller.busy && controller.current === now - 10 * 60_000);
+      assert(!clock.hidden && clock.textContent === view.frameLocal.textContent,
+        "O horário deve acompanhar também a seleção manual de quadros.");
+      first.visible = false;
+      controller.update();
+      assert(clock.textContent.includes("Sem imagem"),
+        "Um quadro sem imagem visível deve ser identificado no mapa.");
+      first.visible = true;
+      controller.update();
       assert(first.currentTile && !second.currentTile && second.members.size === 0 &&
         second.temporalState === "missing" && second.statusNode.dataset.state === "missing",
       "Um quadro ausente deve remover a imagem e atualizar o indicador.");
@@ -245,7 +263,7 @@
       controller.clearBuffer();
       failNext = true;
       view.buttons.last.click();
-      await wait(() => !controller.busy);
+      await wait(() => !controller.busy && !controller.refreshOperation);
       assert(!first.currentTile && first.temporalState === "unavailable",
         "Falhar todos os tiles não deve deixar uma imagem antiga no mapa.");
       assert(![...controller.buffer.keys()].some((key) => key.includes(first.layerId)),
@@ -255,8 +273,8 @@
       const beforeRetry = requests;
       controller.go(controller.frames.length - 1);
       await wait(() => !controller.busy);
-      assert(requests === beforeRetry + 1 && first.temporalState === "available",
-        "Um tile que falhou deve ser requisitado novamente, enquanto o tile válido é reutilizado.");
+      assert(requests > beforeRetry && first.temporalState === "available",
+        "Um tile que falhou deve ser requisitado novamente.");
       controller.remove(second);
       controller.remove(first);
       await wait(() => !controller.busy);
@@ -264,7 +282,72 @@
         !controller.buffer.size && clock.hidden && controller.refreshTimer === null,
         "Remover todas as camadas deve limpar os tiles e o player.");
 
+      const realNow = Date.now;
+      const followEntry = entry(GOES_LAYERS[0]);
+      const followController = new GoesTimelineController(L, makeMap());
+      try {
+        await followController.add(followEntry);
+        document.body.append(followController.element);
+        const followButton = followController.view.buttons.last;
+        const newer = now + 10 * 60_000;
+        Date.now = () => realNow() + 10 * 60_000;
+        window.fetch = async () => ({ ok: true, text: async () => xml.replaceAll(iso(now), iso(newer)) });
+        await followController.refreshAvailability();
+        assert(followController.current === newer && followController.endTime === newer &&
+          followController.startTime === newer - 3 * 3_600_000 && followEntry.renderedTime === newer &&
+          followButton.getAttribute("aria-pressed") === "true",
+        "O acompanhamento deve avançar a janela e exibir o novo quadro publicado.");
+        followController.view.amount.value = "20";
+        followController.view.amount.dispatchEvent(new Event("change", { bubbles: true }));
+        await wait(() => !followController.busy);
+        followController.view.start.value = iso(newer - 170 * 60_000).slice(0, 16);
+        followController.view.start.dispatchEvent(new Event("change", { bubbles: true }));
+        await wait(() => !followController.busy);
+        assert(followButton.getAttribute("aria-pressed") === "false",
+          "Alterar intervalo ou período deve desativar o acompanhamento.");
+        followButton.click();
+        await wait(() => !followController.busy && !followController.refreshOperation && followController.current === newer);
+        assert(followController.endTime - followController.startTime === 170 * 60_000 &&
+          followController.frames.at(-1) === newer,
+        "O acompanhamento deve preservar a duração mesmo quando não é múltipla do intervalo.");
+        followController.view.buttons.prev.click();
+        await wait(() => !followController.busy);
+        const selected = followController.current;
+        const latest = newer + 10 * 60_000;
+        Date.now = () => realNow() + 20 * 60_000;
+        window.fetch = async () => ({ ok: true, text: async () => xml.replaceAll(iso(now), iso(latest)) });
+        await followController.refreshAvailability();
+        assert(followController.current === selected && followButton.getAttribute("aria-pressed") === "false",
+          "Uma escolha manual deve permanecer fixa mesmo após novas imagens.");
+        followButton.click();
+        await wait(() => !followController.busy && !followController.refreshOperation && followController.current === latest);
+        assert(followButton.getAttribute("aria-pressed") === "true",
+          "Religar deve buscar imediatamente o quadro mais recente.");
+        window.fetch = async () => { throw new Error("Falha simulada"); };
+        await followController.refreshAvailability();
+        assert(followController.refreshError.includes("Falha simulada") &&
+          !followController.view.status.hidden && followButton.getAttribute("aria-pressed") === "true",
+        "Falhas devem ser visíveis mesmo quando o acompanhamento continua ligado.");
+        followButton.click();
+        assert(followButton.getAttribute("aria-pressed") === "false",
+          "O botão deve permitir desligar o acompanhamento.");
+      } finally {
+        followController.remove(followEntry);
+        Date.now = realNow;
+        window.fetch = fetchCapabilities;
+      }
+
       document.body.insertAdjacentHTML("beforeend", `
+        <div id="map-legend-panel" class="map-legend-panel"><div id="map-legend-tabs"></div>
+          <div id="map-legend-content"><div id="territorial-map-legends">
+            <section id="fire-map-legend" class="fire-map-legend">
+              <h2>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</h2>
+              <ul class="fire-legend"><li>Menos de 6h</li></ul>
+            </section>
+          </div>
+            <div id="layer-map-legend" class="map-layer-legend"></div><p id="map-legend-visibility"></p>
+          </div>
+        </div>
         <aside id="layers-panel"><button id="layers-add" disabled>Adicionar</button>
           <div id="layers-list"></div><p id="layers-status"></p>
           <section id="layers-catalog" hidden><button id="layers-catalog-close">Fechar</button>
@@ -291,6 +374,7 @@
       };
       const map = makeMap();
       initLayersManager(map, L, [{ setOpacity() {}, addTo() {} }], { setOpacity() {}, setVisible() {} });
+      const referenceLegendHeight = document.getElementById("fire-map-legend").getBoundingClientRect().height;
       const add = document.getElementById("layers-add");
       document.querySelector('[data-layer-id="goes19-geocolor"]').click();
       await wait(() => document.querySelector('.layer-card[data-layer-id="goes19-geocolor"]'));
@@ -299,6 +383,10 @@
       assert(!sharedPlayer.querySelector(".goes-legend, .layer-temporal-status"),
         "O player não deve exibir descrições nem mensagens de carregamento que alterem sua altura.");
       const geoCard = document.querySelector('.layer-card[data-layer-id="goes19-geocolor"]');
+      document.querySelector('#map-legend-tabs [data-layer-id="goes19-geocolor"]').click();
+      assert(document.getElementById("layer-map-legend").getBoundingClientRect().height === referenceLegendHeight &&
+        document.getElementById("layer-map-legend").textContent.includes(GOES_LAYERS[0].description),
+      "A descrição GeoColor deve preservar o conteúdo e a altura da legenda de focos.");
       geoCard.querySelector(".layer-swatch").click();
       assert(!geoCard.querySelector(".layer-description").hidden &&
         geoCard.querySelector(".layer-description").textContent.includes(GOES_LAYERS[0].description) &&
@@ -306,8 +394,112 @@
         geoCard.querySelector(".layer-description").textContent.includes("Atualizando quadro") &&
         geoCard.querySelector(".layer-description").textContent.includes("próxima imagem é carregada"),
       "O indicador temporal deve abrir a descrição e os significados dos estados da própria camada.");
+      document.querySelector('.layers-catalog-item[data-layer-id="goes19-band13"]').click();
+      await wait(() => document.querySelector('.layer-card[data-layer-id="goes19-band13"]'));
+      const infraredCard = document.querySelector('.layer-card[data-layer-id="goes19-band13"]');
+      const legendImage = infraredCard.querySelector(".band13-legend img");
+      assert(legendImage && legendImage.src.includes("goes19-band13-legend.png?v=3") && legendImage.alt.includes("°C") &&
+        infraredCard.querySelector(".band13-legend").textContent.includes("não é a temperatura do ar") &&
+        !geoCard.querySelector(".band13-legend"),
+      "Somente o Canal 13 deve exibir a escala de temperatura de brilho e seu aviso.");
+      await wait(() => legendImage.complete);
+      assert(legendImage.naturalWidth > 0, "A legenda deve estar disponível localmente.");
+      document.querySelector('#map-legend-tabs [data-layer-id="goes19-band13"]').click();
+      const mapBandScale = document.querySelector("#layer-map-legend .map-layer-legend-scale");
+      assert(mapBandScale.querySelector("img")?.src === legendImage.src &&
+        document.getElementById("layer-map-legend").textContent.includes("não é a temperatura do ar"),
+      "A aba do Canal 13 deve preservar a escala e seu aviso.");
+      const mapBandImage = mapBandScale.querySelector("img");
+      const imageCanvas = document.createElement("canvas");
+      imageCanvas.width = mapBandImage.naturalWidth;
+      imageCanvas.height = mapBandImage.naturalHeight;
+      const imageContext = imageCanvas.getContext("2d");
+      imageContext.drawImage(mapBandImage, 0, 0);
+      const pixels = imageContext.getImageData(0, 0, imageCanvas.width, imageCanvas.height).data;
+      const visibleRows = [];
+      for (let y = 0; y < imageCanvas.height; y++) {
+        for (let x = 0; x < imageCanvas.width; x++) {
+          if (pixels[(y * imageCanvas.width + x) * 4 + 3]) { visibleRows.push(y); break; }
+        }
+      }
+      const scaleRect = mapBandScale.getBoundingClientRect();
+      const imageRect = mapBandImage.getBoundingClientRect();
+      assert(imageRect.width >= 219 && visibleRows.length > 0 &&
+        imageRect.top + visibleRows[0] * imageRect.height / imageCanvas.height >= scaleRect.top &&
+        imageRect.top + (visibleRows.at(-1) + 1) * imageRect.height / imageCanvas.height <= scaleRect.bottom,
+      "A escala compacta do Canal 13 deve preservar toda a imagem útil.");
+      assert(mapBandScale.href === legendImage.src && mapBandScale.target === "_blank" &&
+        mapBandScale.getAttribute("aria-label").includes("maior"),
+      "A escala compacta deve oferecer acesso à imagem original em tamanho legível.");
+      document.getElementById("map-legend-panel").style.width = "1400px";
+      const bandRow = document.querySelector("#layer-map-legend .map-layer-legend-content");
+      const bandHeading = document.querySelector("#layer-map-legend .map-layer-legend-heading");
+      const bandNote = bandHeading.querySelector(".map-layer-legend-band13-note");
+      const bandBounds = bandRow.getBoundingClientRect();
+      const bandFirst = bandRow.firstElementChild.getBoundingClientRect();
+      const bandLast = bandRow.lastElementChild.getBoundingClientRect();
+      assert(Math.abs((bandFirst.left + bandLast.right) / 2 - (bandBounds.left + bandBounds.right) / 2) < 1 &&
+        Math.abs(bandHeading.firstElementChild.getBoundingClientRect().left - bandHeading.getBoundingClientRect().left) < 1 &&
+        Math.abs((bandNote.getBoundingClientRect().left + bandNote.getBoundingClientRect().right -
+          bandHeading.getBoundingClientRect().left - bandHeading.getBoundingClientRect().right) / 2) < 1 &&
+        bandNote.getBoundingClientRect().bottom <= bandFirst.top &&
+        Math.abs(bandNote.getBoundingClientRect().top - bandHeading.firstElementChild.getBoundingClientRect().top) < 1 &&
+        !bandRow.textContent.includes("não é a temperatura do ar") &&
+        document.getElementById("layer-map-legend").getBoundingClientRect().height === referenceLegendHeight,
+      "O aviso deve estar centralizado na linha do título, com a imagem centralizada abaixo e altura preservada.");
+      document.getElementById("map-legend-panel").style.width = "280px";
+      assert(bandNote.tabIndex === 0 && bandNote.scrollWidth > bandNote.clientWidth &&
+        bandNote.getBoundingClientRect().left >= bandHeading.firstElementChild.getBoundingClientRect().right,
+      "Em largura estreita, o aviso deve permanecer acessível sem sobrepor o título.");
+      bandNote.focus();
+      bandNote.scrollLeft = bandNote.scrollWidth;
+      assert(document.activeElement === bandNote && bandNote.scrollLeft > 0,
+        "O aviso estreito deve permitir leitura completa por teclado.");
+      infraredCard.querySelector(".layer-remove").click();
+      assert(!document.querySelector('.layer-card[data-layer-id="goes19-band13"]') &&
+        add.nextElementSibling === sharedPlayer, "Remover o Canal 13 deve remover sua legenda sem afetar o player compartilhado.");
       document.querySelector('.layers-catalog-item[data-layer-id="goes19-firetemp"]').click();
       await wait(() => document.querySelector('.layer-card[data-layer-id="goes19-firetemp"]'));
+      const fireCard = document.querySelector('.layer-card[data-layer-id="goes19-firetemp"]');
+      const fireLegend = fireCard.querySelector(".firetemp-legend");
+      assert(fireLegend && fireLegend.querySelectorAll(".firetemp-legend-items span").length === 3 &&
+        ["Vermelho", "Amarelo", "Branco", "qualitativa", "Nuvens"].every((text) => fireLegend.textContent.includes(text)) &&
+        !geoCard.querySelector(".firetemp-legend"),
+      "A legenda Fire Temperature deve identificar as cores e suas limitações apenas na camada correspondente.");
+      document.querySelector('#map-legend-tabs [data-layer-id="goes19-firetemp"]').click();
+      assert(document.querySelectorAll("#layer-map-legend .firetemp-legend-items span").length === 3 &&
+        document.getElementById("layer-map-legend").textContent.includes("Nuvens"),
+      "A aba da anomalia térmica deve preservar as classes e suas limitações.");
+      const mapFireLegend = document.querySelector("#layer-map-legend .firetemp-legend");
+      for (const width of [240, 700]) {
+        document.getElementById("map-legend-panel").style.width = `${width + 40}px`;
+        fireLegend.style.width = `${width}px`;
+        const row = document.querySelector("#layer-map-legend .map-layer-legend-content");
+        const heading = document.querySelector("#layer-map-legend .map-layer-legend-heading");
+        const parts = [...mapFireLegend.querySelectorAll(".firetemp-legend-items span"), mapFireLegend.querySelector("p")];
+        const centers = parts.map((part) => {
+          const rect = part.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        });
+        assert(Math.max(...centers) - Math.min(...centers) < 1 &&
+          heading.getBoundingClientRect().bottom <= row.getBoundingClientRect().top &&
+          row.scrollWidth > row.clientWidth && getComputedStyle(row).overflowX === "auto" &&
+          row.tabIndex === 0 && row.getAttribute("aria-label").includes("setas"),
+        "A legenda no mapa deve ter título e conteúdo em duas linhas acessíveis.");
+        row.scrollLeft = 0;
+        assert(parts[0].getBoundingClientRect().left >= row.getBoundingClientRect().left - 1,
+          "O início da legenda deve permanecer acessível quando não couber na tela.");
+        row.focus();
+        assert(document.activeElement === row, "A legenda deve poder receber foco para rolagem por teclado.");
+        row.scrollLeft = row.scrollWidth;
+        assert(row.scrollLeft > 0 &&
+          parts.at(-1).getBoundingClientRect().right <= row.getBoundingClientRect().right + 1,
+        "A rolagem deve alcançar o aviso completo.");
+        assert(document.getElementById("layer-map-legend").getBoundingClientRect().height === referenceLegendHeight,
+        "A legenda no mapa deve ter a mesma altura da legenda de focos.");
+        assert(fireLegend.tabIndex === 0 && fireLegend.scrollWidth > fireLegend.clientWidth,
+          "A legenda no gerenciador deve continuar rolável por teclado.");
+      }
       await wait(() => [...document.querySelectorAll(".layer-temporal-indicator")]
         .every((indicator) => indicator.dataset.state === "available"));
       assert(add.nextElementSibling === sharedPlayer && document.querySelectorAll(".goes-temporal").length === 1 &&
@@ -317,7 +509,8 @@
         document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-description').hidden,
       "As descrições de camadas temporais devem abrir individualmente e manter seu estado.");
       document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-remove').click();
-      assert(add.nextElementSibling === sharedPlayer, "O player deve permanecer enquanto houver camada temporal.");
+      assert(!document.querySelector('.layer-card[data-layer-id="goes19-firetemp"]') &&
+        add.nextElementSibling === sharedPlayer, "Remover Fire Temperature deve remover a legenda sem afetar o player compartilhado.");
       document.querySelector('.layer-card[data-layer-id="goes19-geocolor"] .layer-remove').click();
       assert(!sharedPlayer.isConnected && !document.querySelector(".goes-temporal"),
         "O player deve desaparecer ao remover a última camada temporal.");

@@ -77,6 +77,7 @@ export function initOperationalFires(map, L) {
   const boundaryStatus = $("boundary-status");
   const navigationError = $("navigation-error");
   const breadcrumb = $("territory-breadcrumb");
+  const territoryContext = breadcrumb.parentElement;
   const territoryMenu = $("territory-menu");
   const periodButtons = [...document.querySelectorAll("[data-fire-window]")];
   const countsStatus = $("fire-counts-status");
@@ -89,7 +90,6 @@ export function initOperationalFires(map, L) {
     chartError: $("trend-chart-error"), legendMean: $("trend-legend-mean"),
     note: $("trend-24h-note"), valuesContainer: trendValues,
   });
-  const bandButton = $("fires-band-only");
   const fireStyles = getComputedStyle(document.documentElement);
   const colors = Object.fromEntries(FIRE_AGE_BANDS.map(({ key }) => [
     key, fireStyles.getPropertyValue(`--fire-${key}`).trim(),
@@ -114,9 +114,9 @@ export function initOperationalFires(map, L) {
   let periodData;
   let dailyData;
   let dailyError;
-  let currentWindow = "7d";
+  let currentWindow = "3d";
   let satellite = "ambos";
-  let bandOnly = false;
+  const selectedBands = new Set(FIRE_AGE_BANDS.slice(0, 4).map((band) => band.key));
   let visibleBands = new Set(FIRE_AGE_BANDS.map((band) => band.key));
   let request;
   let states;
@@ -425,8 +425,26 @@ export function initOperationalFires(map, L) {
     } else showAreaList(selection.kind, null, false, parentStateScope);
   }
 
+  function appendAddFilter() {
+    if (!catalog || browseKind || !["amazonia", "estados"].includes(selection.kind) ||
+        territoryContext.querySelector(".territory-add-filter")) return;
+    const add = menuButton("", (event) => openMenu(event.currentTarget, "add"));
+    const icon = document.createElement("span");
+    icon.className = "territory-add-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "+";
+    add.append(icon);
+    add.className = "territory-add-filter";
+    add.title = "Adicionar filtro territorial";
+    add.setAttribute("aria-label", "Adicionar filtro territorial");
+    add.setAttribute("aria-expanded", "false");
+    add.setAttribute("aria-controls", "territory-menu");
+    territoryContext.append(add);
+  }
+
   function renderBreadcrumb() {
     closeMenu();
+    territoryContext.querySelector(".territory-add-filter")?.remove();
     breadcrumb.replaceChildren();
     function addLevel(name, level, mobileSuffix = "") {
       if (breadcrumb.childElementCount) breadcrumb.append("›");
@@ -456,26 +474,18 @@ export function initOperationalFires(map, L) {
         ? selection.mapName.slice(selection.name.length) : "";
       addLevel(selection.name, "selected", suffix);
     }
-    if (catalog && !browseKind && (selection.kind === "amazonia" || selection.kind === "estados")) {
-      const add = menuButton("+", (event) => openMenu(event.currentTarget, "add"));
-      add.className = "territory-add-filter";
-      add.title = "Adicionar filtro territorial";
-      add.setAttribute("aria-label", "Adicionar filtro territorial");
-      add.setAttribute("aria-expanded", "false");
-      add.setAttribute("aria-controls", "territory-menu");
-      breadcrumb.append(add);
-    }
+    appendAddFilter();
     if (window.matchMedia("(max-width: 800px)").matches) breadcrumb.scrollLeft = breadcrumb.scrollWidth;
   }
 
   function renderTerritory(counts, selectedCount, sensorCounts, thermalCounts = null) {
     const available = mode === "thermal" ? thermalFeatures !== null :
       mode === "anomaly" ? distributionData !== null : Boolean(data);
-    $("territory-total").textContent = data ? formatNumber.format(selectedEntries.length) : "—";
+    $("territory-total").textContent = data || !selectedBands.size ? formatNumber.format(selectedEntries.length) : "—";
     for (const sensor of ["NOAA-20", "NOAA-21"]) {
       const selected = satellite === "ambos" || satellite === sensor;
       const id = `territory-${sensor.toLowerCase()}`;
-      $(id).textContent = data && selected ? formatNumber.format(sensorCounts[sensor]) : "—";
+      $(id).textContent = (data || !selectedBands.size) && selected ? formatNumber.format(sensorCounts[sensor]) : "—";
       $(`${id}-note`).textContent = selected ? "Focos de calor" : "Não selecionado";
     }
     $("territory-total-source").textContent = satellite === "ambos" ? "NOAA-20 + NOAA-21" : `Filtro: ${satellite}`;
@@ -813,18 +823,18 @@ export function initOperationalFires(map, L) {
       countsStatus.classList.remove("error");
       countsStatus.textContent = "";
     }
-    let total = 0;
     for (const [index, button] of periodButtons.entries()) {
+      let bandTotal = 0;
       if (periodData && !mismatch) {
         const stats = periodData.bands[index].satellites;
         const sensors = satellite === "ambos" ? ["NOAA-20", "NOAA-21"] : [satellite];
-        total += sensors.reduce((sum, sensor) => sum + countSelection(stats[sensor]), 0);
+        bandTotal = sensors.reduce((sum, sensor) => sum + countSelection(stats[sensor]), 0);
       }
-      const text = periodData && !mismatch ? formatNumber.format(total) : "—";
+      const text = periodData && !mismatch ? formatNumber.format(bandTotal) : "—";
       const count = button.querySelector(".fire-period-count");
       count.textContent = text;
       count.style.setProperty("--count-length", String(text.length));
-      button.setAttribute("aria-label", `${button.dataset.fireWindow}: ${text === "—" ? "contagem indisponível" : `${text} focos acumulados`}`);
+      button.setAttribute("aria-label", `${FIRE_AGE_BANDS[index].label}: ${text === "—" ? "contagem indisponível" : `${text} focos na faixa`}`);
     }
   }
 
@@ -959,13 +969,10 @@ export function initOperationalFires(map, L) {
   function renderFireStatus() {
     if (!data) return;
     const meta = data.metadata;
-    const start = new Date(meta.start_utc_exclusive);
     const end = new Date(meta.end_utc_inclusive);
-    const bandIndex = FIRE_AGE_BANDS.findIndex((band) => band.key === currentWindow);
-    const displayEnd = bandOnly && bandIndex > 0 ? new Date(end.getTime() - FIRE_AGE_BANDS[bandIndex - 1].maxHours * 3600000) : end;
     const stale = Date.now() - end.getTime() > 13 * 60 * 60 * 1000;
     status.classList.remove("error");
-    status.textContent = `${formatNumber.format(selectedEntries.length)} focos · ${bandOnly ? "Faixa isolada · " : ""}${formatDateTime(start)}–${formatDateTime(displayEnd)} (${getTimeZone()}). Dados provisórios.${stale ? " Atualização atrasada: o período termina na última atualização, não no horário atual." : ""}`;
+    status.textContent = `${formatNumber.format(selectedEntries.length)} focos · Faixas: ${FIRE_AGE_BANDS.filter((band) => selectedBands.has(band.key)).map((band) => band.key).join(", ")} · Atualização: ${formatDateTime(end)} (${getTimeZone()}). Dados provisórios.${stale ? " Atualização atrasada: o período termina na última atualização, não no horário atual." : ""}`;
   }
 
   function render() {
@@ -977,7 +984,7 @@ export function initOperationalFires(map, L) {
     if (data) {
       for (const entry of data.entries) {
         if (satellite !== "ambos" && entry.properties.satellite !== satellite) continue;
-        if (bandOnly && entry.band !== currentWindow) continue;
+        if (!selectedBands.has(entry.band)) continue;
         if (stateScope && !entry.properties.areas.estados.some((id) => stateScope.has(id))) continue;
         if (nestedKind) {
           const scopedIds = entry.properties.areas[nestedKind];
@@ -1369,6 +1376,7 @@ export function initOperationalFires(map, L) {
       }).addTo(map);
       territoryStatus.classList.remove("error");
       territoryStatus.textContent = "Selecione um estado no mapa ou na lista.";
+      appendAddFilter();
       render();
     } catch (error) {
       territoryStatus.classList.add("error");
@@ -1410,21 +1418,27 @@ export function initOperationalFires(map, L) {
     }
   }
 
-  for (const button of periodButtons) button.addEventListener("click", (event) => {
-    currentWindow = button.dataset.fireWindow;
-    bandOnly = event.ctrlKey;
-    bandButton.setAttribute("aria-pressed", String(bandOnly));
-    for (const option of periodButtons) {
-      const active = option === button;
-      option.classList.toggle("active", active);
-      option.setAttribute("aria-pressed", String(active));
+  for (const button of periodButtons) button.addEventListener("click", () => {
+    const band = button.dataset.fireWindow;
+    if (selectedBands.has(band)) selectedBands.delete(band);
+    else selectedBands.add(band);
+    const active = selectedBands.has(band);
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+    const nextWindow = [...FIRE_AGE_BANDS].reverse().find((item) => selectedBands.has(item.key))?.key;
+    if (!nextWindow) {
+      if (request) request.abort();
+      request = null;
+      data = null;
+      render();
+      status.classList.remove("error");
+      status.textContent = "Nenhuma faixa selecionada.";
+    } else if (nextWindow !== currentWindow || !data) {
+      currentWindow = nextWindow;
+      load();
+    } else {
+      render();
     }
-    load();
-  });
-  bandButton.addEventListener("click", () => {
-    bandOnly = !bandOnly;
-    bandButton.setAttribute("aria-pressed", String(bandOnly));
-    render();
   });
   for (const button of satelliteButtons) button.addEventListener("click", () => {
     satellite = button.dataset.fireSatellite;
@@ -1443,7 +1457,8 @@ export function initOperationalFires(map, L) {
   });
   document.addEventListener("click", (event) => {
     const path = event.composedPath();
-    if (!territoryMenu.hidden && !path.includes(territoryMenu) && !path.includes(breadcrumb)) closeMenu();
+    if (!territoryMenu.hidden && !path.includes(territoryMenu) && !path.includes(breadcrumb) &&
+        !path.includes(menuTrigger)) closeMenu();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !territoryMenu.hidden) closeMenu(true);

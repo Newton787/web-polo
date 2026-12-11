@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO wind layer tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <script type="module">
+    import { fetchWindForecast, sampleWind } from "../assets/js/wind-layer.js?v=3";
+
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const start = Date.parse("2026-12-10T18:00:00Z");
+    const frames = [];
+    for (let frame = 0; frame < 9; frame++) {
+      const u = [];
+      const v = [];
+      for (let lat = 20; lat >= -60; lat--) {
+        for (let lon = 265; lon <= 335; lon++) {
+          u.push(lon - 265);
+          v.push(lat);
+        }
+      }
+      frames.push({ time: new Date(start + frame * 10800000).toISOString(), u, v });
+    }
+    const data = { version: 2, generated_utc: new Date(start).toISOString(),
+      grid: { west: -95, east: -25, south: -60, north: 20, step: 1 }, frames };
+    let responseData = data;
+    let requestURL;
+    window.fetch = async (url) => {
+      requestURL = url;
+      return { ok: true, json: async () => responseData };
+    };
+    try {
+      const forecast = await fetchWindForecast(start + 1800000);
+      assert(forecast.frames.length === 9 &&
+        forecast.frames[8].time === start + 24 * 3600000 &&
+        requestURL === "./data/live/vento.json",
+      "A consulta deve obter nove quadros de três em três horas do arquivo publicado.");
+      const wind = sampleWind(forecast.frames[0], -2.5, -70.5);
+      assert(Math.abs(wind.u - 24.5) < 0.001 && Math.abs(wind.v + 2.5) < 0.001,
+        "A interpolação deve preservar os componentes leste e norte do vento.");
+      assert(sampleWind(forecast.frames[0], -60, -95) !== null &&
+        sampleWind(forecast.frames[0], 20, -25) !== null &&
+        sampleWind(forecast.frames[0], -61, -70) === null &&
+        sampleWind(forecast.frames[0], 0, -96) === null,
+      "Pontos fora da grade não devem receber vento inventado.");
+      responseData = { ...data, grid: { ...data.grid, west: -75 } };
+      let failed = false;
+      try { await fetchWindForecast(start); } catch (error) { failed = error.message.includes("Grade"); }
+      assert(failed, "Uma grade com cobertura diferente deve ser rejeitada.");
+      responseData = { ...data, frames: frames.slice(1) };
+      failed = false;
+      try { await fetchWindForecast(start); } catch (error) { failed = error.message.includes("Grade"); }
+      assert(failed, "Uma grade incompleta deve produzir erro explícito.");
+      responseData = { ...data, frames: frames.map((frame, i) => i ? frame : { ...frame, u: [null, ...frame.u.slice(1)] }) };
+      failed = false;
+      try { await fetchWindForecast(start); } catch (error) { failed = error.message.includes("inválido"); }
+      assert(failed, "Componentes ausentes não devem ser interpretados como vento zero.");
+      responseData = data;
+      failed = false;
+      try { await fetchWindForecast(start + 5 * 3600000); } catch (error) { failed = error.message.includes("desatualizada"); }
+      assert(failed, "Uma previsão antiga deve ser identificada como desatualizada.");
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>
