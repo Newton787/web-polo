@@ -350,6 +350,8 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .band-toggle { width: 100%; margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer; }
 .band-toggle[aria-pressed="true"] { border-color: var(--brand-interactive); background: var(--button-pressed); }
 .fire-info { margin-top: 12px; color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
+.distribution-highlight, .distribution-other { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; background: #e2a04b; }
+.distribution-other { background: #94a3b8; }
 .fire-info summary { display: inline-block; color: var(--brand-highlight); font-size: 12px; font-weight: 700; cursor: pointer; }
 .fire-info summary::before { content: "+"; }
 .fire-info[open] summary::before { content: "-"; }

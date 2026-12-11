@@ -60,8 +60,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          gh release download polo-territorios-v1 --pattern territorios_operacionais.gpkg.gz --dir data/cache
+          gzip -dc data/cache/territorios_operacionais.gpkg.gz > data/cache/territorios_operacionais.gpkg
+          python -c "import sqlite3; c=sqlite3.connect('data/cache/territorios_operacionais.gpkg'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
           end="$(python -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat())')"
           python scripts/incremental_fishnet.py --database data/cache/fishnet_diario.sqlite --territory data/cache/territory.gpkg export --end "$end" --output-dir data/live
+          for days in 1 3 7 15 30; do
+            python scripts/distribuicao_focos.py --database data/cache/fishnet_diario.sqlite --end "$end" --days "$days" --output-dir "data/cache/distribuicao_${days}d" --public-output "data/live/distribuicao_focos_${days}d.json" --territories data/cache/territorios_operacionais.gpkg
+          done
           gzip -n -c data/cache/fishnet_diario.sqlite > data/cache/fishnet_diario.sqlite.gz
           for file in data/cache/fishnet_diario.sqlite.gz data/cache/territory.gpkg data/live/*.json data/live/*.geojson; do
             if [ "$(stat -c %s "$file")" -ge 2147483648 ]; then
@@ -104,6 +110,8 @@ jobs:
           mkdir -p data/live data/cache
           gh release download "$tag" --pattern 'anomalia_hex_5km_*d.json' --dir data/live
           for days in 1 3 7 15 30; do test -s "data/live/anomalia_hex_5km_${days}d.json"; done
+          gh release download "$tag" --pattern 'distribuicao_focos_*d.json' --dir data/live
+          for days in 1 3 7 15 30; do test -s "data/live/distribuicao_focos_${days}d.json"; done
           gh release download polo-territorios-v1 --pattern territorios_operacionais.gpkg.gz --dir data/cache
           gzip -dc data/cache/territorios_operacionais.gpkg.gz > data/cache/territorios_operacionais.gpkg
           python -c "import sqlite3; c=sqlite3.connect('data/cache/territorios_operacionais.gpkg'); result=c.execute('PRAGMA integrity_check').fetchone()[0]; c.close(); assert result == 'ok', result"
@@ -152,6 +160,7 @@ jobs:
           cp index.html _site/
           cp -R assets _site/assets
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
+          cp data/live/distribuicao_focos_*d.json _site/data/live/
           cp data/live/anomalia_termica.geojson _site/data/live/
           cp data/live/focos_*.geojson data/live/focos_contagens.json data/live/focos_diarios.json data/live/focos_mensais.json data/live/focos_historicos.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/limites_ucs.geojson data/live/limites_tis.geojson data/live/territorios_focos.json _site/data/live/
       - uses: actions/upload-pages-artifact@v5

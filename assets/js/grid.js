@@ -10,15 +10,20 @@ export const ANOMALY_LEGEND = [
   { color: "#bb91d8", label: "Sem média histórica ou sem base percentual" },
 ];
 
-export function hexCenter(q, r) {
-  return [SQRT3 * HEX_SIDE_M * (q + r / 2), 1.5 * HEX_SIDE_M * r];
+export const DISTRIBUTION_LEGEND = [
+  { color: "#e2a04b", label: "Excesso destacado" },
+  { color: "#94a3b8", label: "Demais células" },
+];
+
+export function hexCenter(q, r, side = HEX_SIDE_M) {
+  return [SQRT3 * side * (q + r / 2), 1.5 * side * r];
 }
 
-export function hexVertices(q, r) {
-  const [x, y] = hexCenter(q, r);
+export function hexVertices(q, r, side = HEX_SIDE_M) {
+  const [x, y] = hexCenter(q, r, side);
   return Array.from({ length: 6 }, (_, index) => {
     const angle = (30 + index * 60) * Math.PI / 180;
-    return [x + HEX_SIDE_M * Math.cos(angle), y + HEX_SIDE_M * Math.sin(angle)];
+    return [x + side * Math.cos(angle), y + side * Math.sin(angle)];
   });
 }
 
@@ -29,9 +34,9 @@ function roundEven(value) {
   return Math.round(value);
 }
 
-export function hexAt(x, y) {
-  const q = (SQRT3 / 3 * x - y / 3) / HEX_SIDE_M;
-  const r = (2 * y / 3) / HEX_SIDE_M;
+export function hexAt(x, y, side = HEX_SIDE_M) {
+  const q = (SQRT3 / 3 * x - y / 3) / side;
+  const r = (2 * y / 3) / side;
   const s = -q - r;
   let rq = roundEven(q);
   let rr = roundEven(r);

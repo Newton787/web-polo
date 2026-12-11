@@ -98,10 +98,11 @@
       assert(!territorial.selected.thermal.has("active") && territorial.selected.thermal.has("inactive"),
         "Deve ser possível ocultar somente anomalias térmicas ativas.");
       manager.setTerritorialMode("anomaly");
-      assert(card("territorial").querySelectorAll(".layer-sphere").length === 6,
-        "A legenda de anomalia deve apresentar todas as classes de cor.");
-      card("territorial").querySelector('[data-category-id="#bb91d8"]').click();
-      assert(!territorial.selected.anomaly.has("#bb91d8"), "A classe sem média deve poder ser ocultada.");
+      assert(card("territorial").querySelectorAll(".layer-sphere").length === 2,
+        "A legenda da distribuição deve apresentar as duas classes.");
+      card("territorial").querySelector('[data-category-id="#e2a04b"]').click();
+      assert(!territorial.selected.anomaly.has("#e2a04b") && territorial.selected.anomaly.has("#94a3b8"),
+        "O excesso destacado deve poder ser ocultado independentemente.");
       manager.setTerritorialMode("fires");
       assert(card("territorial").querySelector('[data-category-id="6h"]').getAttribute("aria-pressed") === "false",
         "Alternar análises deve preservar a seleção de cada legenda.");

@@ -298,6 +298,64 @@
         frame.style.width = "390px";
         await waitFor(() => layers.parentElement === track);
         assert(!territory.inert && layers.inert, "O retorno ao celular deve restaurar o território.");
+        const originalFetch = win.fetch;
+        win.fetch = (url, options) => {
+          const match = String(url).match(/distribuicao_focos_(\d+)d\.json/);
+          if (!match) return originalFetch(url, options);
+          const days = Number(match[1]);
+          const blocked = days === 3;
+          const firstDaily = Array(30).fill(0);
+          const secondDaily = Array(30).fill(0);
+          if (!blocked) for (let i = 23; i < 29; i++) { firstDaily[i] = 50; secondDaily[i] = 30; }
+          firstDaily[29] = blocked ? 600 : 300;
+          secondDaily[29] = blocked ? 400 : 220;
+          const start = Date.parse("2026-05-05T00:00:00Z");
+          const zeroDays = firstDaily.flatMap((value, i) => value + secondDaily[i] === 0
+            ? [new Date(start + i * 86400000).toISOString().slice(0, 10)] : []);
+          const payload = {
+            resumo: {
+              periodo: { inicio: days === 3 ? "2026-06-01" : "2026-05-28", fim: "2026-06-03", timezone: "America/Manaus", janela: "10:00-22:00" },
+              veredito: blocked ? "sem_veredito" : "atipica", d: 0.35, d_bruto: 0.34, k: 5, n: 5,
+              anos_validos: [2021, 2022, 2023, 2024, 2025], anos_excluidos: {},
+              motivos_sem_veredito: blocked ? ["dias_sem_focos_no_periodo_atual"] : [],
+              dias_sem_focos_no_territorio: {}, totais_por_ano: { 2026: 1000 },
+              parametros: { cell_side_m: 25000, min_total: 500, min_excess: 50 }, recorte: null,
+            },
+            celulas: [{ q: 50, r: 250, atual: 1000, esperado: 1000, excesso: 0, destacada: true, id_mancha: 1 }],
+            territorial: { inicio_diario: "2026-05-05", dias_sem_registros: zeroDays, grupos: [
+              { q: 50, r: 250, atual: 600, esperado: 600, destacada: true, diarios: firstDaily,
+                areas: { estados: ["AM"], municipios: [], ucs: [], tis: [] } },
+              { q: 50, r: 250, atual: 400, esperado: 400, destacada: true, diarios: secondDaily,
+                areas: { estados: ["PA"], municipios: [], ucs: [], tis: [] } },
+            ] },
+          };
+          return Promise.resolve(new win.Response(JSON.stringify(payload), { status: 200 }));
+        };
+        doc.getElementById("mode-anomaly").click();
+        doc.querySelector('#anomaly-panel [data-days="7"]').click();
+        await waitFor(() => doc.getElementById("distribution-verdict").textContent === "Atípica");
+        assert(doc.getElementById("distribution-d").textContent === "35%" &&
+          doc.getElementById("distribution-years").textContent.includes("2021, 2022, 2023, 2024, 2025"),
+        "A distribuição deve mostrar D e os anos efetivamente usados.");
+        assert(doc.getElementById("territory-statistics").closest("#anomaly-panel") &&
+          doc.querySelectorAll("#distribution-daily-values tbody tr").length === 30 &&
+          doc.getElementById("distribution-daily-status").textContent.includes("sem registros"),
+        "O painel deve mostrar o ranking territorial e os 30 dias, identificando dias sem registros.");
+        doc.querySelector('#anomaly-panel [data-days="3"]').click();
+        await waitFor(() => doc.getElementById("distribution-verdict").textContent === "Sem veredito");
+        await waitFor(() => doc.getElementById("map-hint").textContent.includes("Sem veredito"));
+        assert(doc.getElementById("distribution-reason").textContent.includes("apenas diagnósticos") &&
+          doc.getElementById("load-status").textContent.includes("não exibidas") &&
+          doc.getElementById("distribution-territory-expected").textContent === "—" &&
+          doc.querySelectorAll("#distribution-daily-values tbody tr").length === 0,
+        "Sem veredito, os valores devem ser identificados e as células ocultadas.");
+        doc.querySelector('#anomaly-panel [data-days="1"]').click();
+        await waitFor(() => doc.getElementById("distribution-verdict").textContent === "Indisponível");
+        assert(doc.getElementById("load-status").textContent.includes("Período ou métricas") &&
+          doc.getElementById("distribution-d").textContent === "—" &&
+          !doc.getElementById("layers-add").disabled,
+        "Dados inválidos devem mostrar erro, limpar métricas e preservar o gerenciador.");
+        win.fetch = originalFetch;
         result.textContent = "PASS";
       } catch (error) {
         result.textContent = `FAIL: ${error.message}`;

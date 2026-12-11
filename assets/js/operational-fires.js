@@ -105,6 +105,7 @@ export function initOperationalFires(map, L) {
   let catalog;
   let ucSphereById = new Map();
   let data;
+  let distributionData = null;
   let thermalFeatures = null;
   let annualData;
   let historicalData;
@@ -466,7 +467,8 @@ export function initOperationalFires(map, L) {
   }
 
   function renderTerritory(counts, selectedCount, sensorCounts, thermalCounts = null) {
-    const available = mode === "thermal" ? thermalFeatures !== null : Boolean(data);
+    const available = mode === "thermal" ? thermalFeatures !== null :
+      mode === "anomaly" ? distributionData !== null : Boolean(data);
     $("territory-total").textContent = data ? formatNumber.format(selectedEntries.length) : "—";
     for (const sensor of ["NOAA-20", "NOAA-21"]) {
       const selected = satellite === "ambos" || satellite === sensor;
@@ -484,7 +486,7 @@ export function initOperationalFires(map, L) {
         : null;
     $("map-place").textContent = nestedName || (browseKind ? categoryNames[browseKind] : selection.mapName);
     const description = mode === "fires" ? "Focos de calor · limites simplificados" :
-      mode === "thermal" ? "Anomalia térmica · GOES-19" : "Anomalia · grade de 5 km";
+      mode === "thermal" ? "Anomalia térmica · GOES-19" : "Distribuição experimental · região inteira";
     $("map-description").textContent = description;
     $("mobile-map-description").textContent = description;
     const list = $("territory-list");
@@ -1000,7 +1002,19 @@ export function initOperationalFires(map, L) {
     let rankingCounts = counts;
     let rankingTotal = selectedEntries.length;
     let thermalCounts = null;
-    if (mode === "thermal") {
+    if (mode === "anomaly") {
+      rankingCounts = Object.fromEntries(areaKinds.map((kind) => [kind, new Map()]));
+      rankingTotal = 0;
+      for (const group of distributionData?.territorial.grupos || []) {
+        if (!matchesSelection(group.areas)) continue;
+        rankingTotal += group.atual;
+        for (const kind of areaKinds) {
+          for (const id of group.areas[kind]) {
+            rankingCounts[kind].set(id, (rankingCounts[kind].get(id) || 0) + group.atual);
+          }
+        }
+      }
+    } else if (mode === "thermal") {
       rankingCounts = Object.fromEntries(areaKinds.map((kind) => [kind, new Map()]));
       thermalCounts = Object.fromEntries(areaKinds.map((kind) => [kind, new Map()]));
       rankingTotal = 0;
@@ -1468,6 +1482,10 @@ export function initOperationalFires(map, L) {
       return () => selectionListeners.delete(listener);
     },
     matchesSelection,
+    setDistributionData(value) {
+      distributionData = value;
+      if (mode === "anomaly") render();
+    },
     setThermalFeatures(features) {
       thermalFeatures = features;
       if (mode === "thermal") render();
@@ -1491,7 +1509,7 @@ export function initOperationalFires(map, L) {
       };
       const next = navigationStates[nextMode] || {
         selection, stateSelection, municipalityScope, parentStateScope, parentStateName, browseKind,
-        ucSphereFilter: nextMode === "thermal" ? null : ucSphereFilter,
+        ucSphereFilter: nextMode === "fires" ? ucSphereFilter : null,
       };
       mode = nextMode;
       visible = mode !== "anomaly";

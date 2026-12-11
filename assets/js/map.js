@@ -1,12 +1,11 @@
-import { ANOMALY_LEGEND, anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js?v=2";
+import { DISTRIBUTION_LEGEND, hexAt, hexCenter, hexVertices } from "./grid.js?v=3";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=43";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=45";
 import { initThermalAnomaly } from "./thermal-anomaly.js?v=27";
 import { formatDateTime, getTimeZone, initTimeZone, onTimeZoneChange, wallTimeToInstant } from "./time-zone.js";
-import { initLayersManager } from "./layers-manager.js?v=25";
+import { initLayersManager } from "./layers-manager.js?v=26";
 
 const $ = (id) => document.getElementById(id);
-const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const signed = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
 const buttons = [...document.querySelectorAll("[data-days]")];
@@ -336,21 +335,36 @@ function formatDate(value) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function validateData(data) {
-  if (!data || !Array.isArray(data.fields) ||
-      data.fields.join("|") !== expectedFields.join("|") ||
-      !data.values_by_hex_id || typeof data.values_by_hex_id !== "object" ||
-      Array.isArray(data.values_by_hex_id) ||
-      !data.target_period_local || !Array.isArray(data.baseline_years_used) ||
-      !Number.isInteger(data.baseline_years_count) ||
-      data.baseline_years_count !== data.baseline_years_used.length) {
-    throw new Error("Formato dos dados de anomalia inválido.");
+function validateData(data, days) {
+  const summary = data?.resumo;
+  const period = summary?.periodo;
+  if (!summary || !period || !Array.isArray(data.celulas) ||
+      !["tipica", "pouco_comum", "atipica", "sem_veredito"].includes(summary.veredito) ||
+      !Array.isArray(summary.anos_validos) || !summary.anos_validos.every(Number.isInteger) ||
+      !Number.isInteger(summary.n) || summary.n !== summary.anos_validos.length ||
+      !summary.anos_excluidos || typeof summary.anos_excluidos !== "object" ||
+      !Array.isArray(summary.motivos_sem_veredito) ||
+      !summary.dias_sem_focos_no_territorio || !summary.totais_por_ano ||
+      summary.recorte !== null || summary.parametros?.cell_side_m !== 25000 ||
+      summary.parametros?.min_total !== 500 || summary.parametros?.min_excess !== 50 ||
+      period.timezone !== "America/Manaus" || period.janela !== "10:00-22:00") {
+    throw new Error("Formato dos dados de distribuição inválido.");
   }
-  formatDate(data.target_period_local.start);
-  formatDate(data.target_period_local.end);
-  if (data.target_period_local.timezone !== "America/Manaus" ||
-      data.target_period_local.window !== "10:00 inclusive to 22:00 exclusive") {
-    throw new Error("Janela de origem da anomalia inválida.");
+  formatDate(period.inicio);
+  formatDate(period.fim);
+  const start = Date.parse(`${period.inicio}T00:00:00Z`);
+  const end = Date.parse(`${period.fim}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || (end - start) / 86400000 !== days - 1 ||
+      ![summary.d, summary.d_bruto].every((value) => value === null || (Number.isFinite(value) && value >= 0 && value <= 1 + 1e-9)) ||
+      !(summary.k === null || (Number.isInteger(summary.k) && summary.k >= 0 && summary.k <= summary.n))) {
+    throw new Error("Período ou métricas de distribuição inválidos.");
+  }
+  if (summary.veredito !== "sem_veredito" &&
+      (summary.d === null || summary.k === null || summary.n < 5 || summary.motivos_sem_veredito.length)) {
+    throw new Error("Veredito incompatível com a qualidade dos dados.");
+  }
+  if (summary.veredito === "sem_veredito" && !summary.motivos_sem_veredito.length) {
+    throw new Error("Motivo de ausência de veredito não informado.");
   }
 }
 
@@ -418,7 +432,9 @@ function init() {
   let selectedHex = null;
   let analysisVisible = true;
   let analysisOpacity = 1;
-  let visibleAnomalyColors = new Set(ANOMALY_LEGEND.map((item) => item.color));
+  let visibleAnomalyColors = new Set(DISTRIBUTION_LEGEND.map((item) => item.color));
+  const cellSide = 25000;
+  const cellColor = (values) => DISTRIBUTION_LEGEND[values.destacada ? 0 : 1].color;
 
   const HexLayer = L.Layer.extend({
     onAdd(currentMap) {
@@ -435,9 +451,10 @@ function init() {
       this.canvas.remove();
       $("map-hint").hidden = true;
     },
-    setEntries(entries, failed = false) {
+    setEntries(entries, failed = false, blocked = false) {
       this.entries = entries;
       this.failed = failed;
+      this.blocked = blocked;
       this.schedule();
     },
     schedule() {
@@ -459,28 +476,33 @@ function init() {
         hint.hidden = true;
         return;
       }
+      if (this.blocked) {
+        hint.textContent = "Sem veredito: células não exibidas por qualidade ou base insuficiente.";
+        hint.hidden = false;
+        return;
+      }
       if (!this.entries) {
         hint.textContent = this.failed ? "Dados de anomalia indisponíveis." : "Aguardando dados de anomalia.";
         hint.hidden = false;
         return;
       }
       if (this.map.getZoom() < 6) {
-        hint.textContent = "Aproxime o mapa para visualizar os hexágonos.";
+        hint.textContent = "Aproxime o mapa para visualizar as células.";
         hint.hidden = false;
         return;
       }
       const bounds = this.map.getBounds();
-      const south = bounds.getSouth() - 0.07;
-      const north = bounds.getNorth() + 0.07;
-      const west = bounds.getWest() - 0.07;
-      const east = bounds.getEast() + 0.07;
+      const south = bounds.getSouth() - 0.5;
+      const north = bounds.getNorth() + 0.5;
+      const west = bounds.getWest() - 0.5;
+      const east = bounds.getEast() + 0.5;
       let drawn = 0;
       context.globalAlpha = 0.78;
       for (const entry of this.entries) {
         if (entry.lat < south || entry.lat > north || entry.lon < west || entry.lon > east) continue;
-        const color = anomalyColor(entry.values);
+        const color = cellColor(entry.values);
         if (!visibleAnomalyColors.has(color)) continue;
-        const vertices = hexVertices(entry.q, entry.r);
+        const vertices = hexVertices(entry.q, entry.r, cellSide);
         context.beginPath();
         vertices.forEach((vertex, index) => {
           const [lon, lat] = projection.forward(vertex);
@@ -502,7 +524,7 @@ function init() {
         drawn += 1;
       }
       if (drawn === 0) {
-        hint.textContent = "Nenhum hexágono visível nesta área e período.";
+        hint.textContent = "Nenhuma célula visível nesta área e período.";
         hint.hidden = false;
       } else {
         hint.hidden = true;
@@ -530,40 +552,167 @@ function init() {
         visibleAnomalyColors = new Set(categories);
         if (selectedHex) {
           const values = lookup.get(`${selectedHex.q}_${selectedHex.r}`);
-          if (values && !visibleAnomalyColors.has(anomalyColor(values))) clearSelection();
+          if (values && !visibleAnomalyColors.has(cellColor(values))) clearSelection();
         }
         if (map.hasLayer(hexLayer)) hexLayer.schedule();
       }
     },
   });
   let lookup = new Map();
+  let territorialData = null;
+
+  function renderTerritorialDistribution() {
+    const metricIds = ["current", "expected", "difference", "highlighted", "cells", "spots"];
+    for (const id of metricIds) $(`distribution-territory-${id}`).textContent = "—";
+    $("distribution-daily-values").replaceChildren();
+    if (!territorialData) {
+      $("distribution-territory-status").textContent = "Dados territoriais indisponíveis ou carregando.";
+      $("distribution-daily-status").textContent = "Série diária indisponível ou carregando.";
+      return;
+    }
+    const { resumo, territorial, celulas } = territorialData;
+    const blocked = resumo.veredito === "sem_veredito";
+    let current = 0;
+    let expected = 0;
+    let highlighted = 0;
+    const daily = Array(30).fill(0);
+    const highlightedCells = new Set();
+    const spots = new Set();
+    const cellMap = new Map(celulas.map((cell) => [`${cell.q}_${cell.r}`, cell]));
+    for (const group of territorial.grupos) {
+      if (!fires.matchesSelection(group.areas)) continue;
+      current += group.atual;
+      if (group.esperado !== null) expected += group.esperado;
+      if (!blocked && group.destacada) {
+        highlighted += group.atual;
+        group.diarios.forEach((value, index) => { daily[index] += value; });
+        const key = `${group.q}_${group.r}`;
+        if (group.atual || group.esperado) {
+          highlightedCells.add(key);
+          spots.add(cellMap.get(key).id_mancha);
+        }
+      }
+    }
+    $("distribution-territory-current").textContent = number.format(current);
+    $("distribution-territory-status").textContent = blocked
+      ? "Contagem territorial disponível; referência e destaques indisponíveis porque não há veredito regional."
+      : "Contagens aproximadas para a seleção territorial; classificação mantida para toda a região.";
+    if (blocked) {
+      $("distribution-daily-status").textContent = "Série de células destacadas indisponível: sem veredito regional nesta janela.";
+      return;
+    }
+    $("distribution-territory-expected").textContent = number.format(expected);
+    $("distribution-territory-difference").textContent = signed.format(current - expected);
+    $("distribution-territory-highlighted").textContent = number.format(highlighted);
+    $("distribution-territory-cells").textContent = number.format(highlightedCells.size);
+    $("distribution-territory-spots").textContent = number.format(spots.size);
+    const suspect = new Set(territorial.dias_sem_registros);
+    $("distribution-daily-status").textContent = suspect.size
+      ? `${suspect.size} dia(s) sem registros em toda a região; valores desses dias são desconhecidos.`
+      : "Dias locais de Manaus, janela diária das 10h às 22h.";
+    const table = document.createElement("table");
+    const head = table.createTHead().insertRow();
+    for (const label of ["Dia", "Focos nas células destacadas"]) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = label;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    const first = Date.parse(`${territorial.inicio_diario}T00:00:00Z`);
+    daily.forEach((value, index) => {
+      const day = new Date(first + index * 86400000).toISOString().slice(0, 10);
+      const row = body.insertRow();
+      row.insertCell().textContent = formatDate(day);
+      row.insertCell().textContent = suspect.has(day) ? "Sem registros" : number.format(value);
+    });
+    $("distribution-daily-values").append(table);
+  }
+  fires.onSelectionChange(renderTerritorialDistribution);
+
+  function validateTerritorial(data, days, cellMap) {
+    const territorial = data.territorial;
+    const end = Date.parse(`${data.resumo.periodo.fim}T00:00:00Z`);
+    if (!territorial || !Array.isArray(territorial.grupos) ||
+        !Array.isArray(territorial.dias_sem_registros) ||
+        Date.parse(`${territorial.inicio_diario}T00:00:00Z`) !== end - 29 * 86400000) {
+      throw new Error("Série territorial ou período diário inválido.");
+    }
+    const daily = Array(30).fill(0);
+    let total = 0;
+    let expected = 0;
+    const coarseTotals = new Map();
+    const kinds = ["estados", "municipios", "ucs", "tis"];
+    for (const group of territorial.grupos) {
+      if (!group) throw new Error("Registro territorial inválido.");
+      const cell = cellMap.get(`${group.q}_${group.r}`);
+      if (!Number.isSafeInteger(group.q) || !Number.isSafeInteger(group.r) ||
+          !Number.isSafeInteger(group.atual) || group.atual < 0 ||
+          !(group.esperado === null || (Number.isFinite(group.esperado) && group.esperado >= 0)) ||
+          (data.resumo.n === 0) !== (group.esperado === null) ||
+          typeof group.destacada !== "boolean" ||
+          group.destacada !== Boolean(cell?.destacada) ||
+          (group.destacada && !Number.isSafeInteger(cell.id_mancha)) ||
+          !group.areas || kinds.some((kind) => !Array.isArray(group.areas[kind]) ||
+            group.areas[kind].some((id) => typeof id !== "string") ||
+            new Set(group.areas[kind]).size !== group.areas[kind].length) ||
+          !Array.isArray(group.diarios) || group.diarios.length !== 30 ||
+          group.diarios.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+          group.diarios.slice(-days).reduce((sum, value) => sum + value, 0) !== group.atual) {
+        throw new Error("Registro territorial inválido.");
+      }
+      total += group.atual;
+      expected += group.esperado || 0;
+      const key = `${group.q}_${group.r}`;
+      const sums = coarseTotals.get(key) || { current: 0, expected: 0 };
+      sums.current += group.atual;
+      sums.expected += group.esperado || 0;
+      coarseTotals.set(key, sums);
+      group.diarios.forEach((value, index) => { daily[index] += value; });
+    }
+    const current = data.resumo.totais_por_ano[data.resumo.periodo.fim.slice(0, 4)];
+    if (total !== current || (data.resumo.n && Math.abs(expected - current) > Math.max(0.01, current * 1e-8))) {
+      throw new Error("Contagens territoriais inconsistentes com a análise regional.");
+    }
+    for (const [key, sums] of coarseTotals) {
+      const cell = cellMap.get(key);
+      if (sums.current !== (cell?.atual || 0) ||
+          Math.abs(sums.expected - (cell?.esperado || 0)) > Math.max(0.01, sums.expected * 1e-8)) {
+        throw new Error("Dados territoriais inconsistentes com as células regionais.");
+      }
+    }
+    const daysWithoutRecords = daily.flatMap((value, index) => value === 0
+      ? [new Date(end - (29 - index) * 86400000).toISOString().slice(0, 10)] : []);
+    if (JSON.stringify(daysWithoutRecords) !== JSON.stringify(territorial.dias_sem_registros)) {
+      throw new Error("Dias sem registros inconsistentes na série territorial.");
+    }
+  }
 
   function clearSelection() {
     selectedHex = null;
     if (map.hasLayer(hexLayer)) hexLayer.schedule();
     $("selection").hidden = true;
     $("selection-empty").hidden = false;
-    $("selection-empty").textContent = "Selecione um hexágono colorido no mapa.";
+    $("selection-empty").textContent = "Selecione uma célula colorida no mapa.";
   }
 
   function hexAtLocation(latlng) {
     if (map.getZoom() < 6) return null;
     const [x, y] = projection.inverse([latlng.lng, latlng.lat]);
-    const [q, r] = hexAt(x, y);
+    const [q, r] = hexAt(x, y, cellSide);
     const id = `${q}_${r}`;
     const values = lookup.get(id);
-    return values && visibleAnomalyColors.has(anomalyColor(values)) ? { id, values, q, r } : null;
+    return values && visibleAnomalyColors.has(cellColor(values)) ? { id, values, q, r } : null;
   }
 
   function selectHex({ id, values, q, r }) {
     selectedHex = { q, r };
     hexLayer.schedule();
-    const [current, mean, difference, percent] = values;
     $("hex-id").textContent = id;
-    $("metric-current").textContent = number.format(current);
-    $("metric-mean").textContent = mean === null ? "Indisponível" : number.format(mean);
-    $("metric-difference").textContent = difference === null ? "Indisponível" : signed.format(difference);
-    $("metric-percent").textContent = percent === null ? "Não calculável" : `${signed.format(percent)}%`;
+    $("metric-current").textContent = number.format(values.atual);
+    $("metric-mean").textContent = values.esperado === null ? "Indisponível" : number.format(values.esperado);
+    $("metric-difference").textContent = values.excesso === null ? "Indisponível" : signed.format(values.excesso);
+    $("metric-percent").textContent = values.destacada ? "Excesso destacado" : "Demais células";
     $("selection-empty").hidden = true;
     $("selection").hidden = false;
   }
@@ -571,14 +720,17 @@ function init() {
   prioritizeHexClicks(map, () => analysisVisible && analysisOpacity > 0 && map.hasLayer(hexLayer), hexAtLocation, selectHex, () => {
     clearSelection();
     $("selection-empty").textContent = map.getZoom() < 6 ?
-      "Aproxime mais o mapa para visualizar e selecionar um hexágono." :
-      "Nenhum hexágono colorido neste ponto.";
+      "Aproxime mais o mapa para visualizar e selecionar uma célula." :
+      "Nenhuma célula colorida neste ponto.";
   });
 
   async function loadPeriod(days) {
     if (activeRequest) activeRequest.abort();
     const request = new AbortController();
     activeRequest = request;
+    territorialData = null;
+    fires.setDistributionData(null);
+    renderTerritorialDistribution();
     for (const button of buttons) {
       const selected = Number(button.dataset.days) === days;
       button.classList.toggle("active", selected);
@@ -591,49 +743,95 @@ function init() {
     currentPeriod = null;
     $("baseline-label").textContent = "Carregando referência histórica…";
     $("sensor-label").textContent = "";
+    $("distribution-years").textContent = "Anos usados e excluídos: aguardando dados.";
+    $("distribution-verdict").textContent = "Carregando…";
+    for (const id of ["distribution-d", "distribution-raw", "distribution-rank"]) $(id).textContent = "—";
+    $("distribution-reason").textContent = "";
     $("load-status").classList.remove("error");
     $("load-status").textContent = "Carregando dados do INPE…";
     try {
-      const response = await fetch(`./data/live/anomalia_hex_5km_${days}d.json`, {
+      const response = await fetch(`./data/live/distribuicao_focos_${days}d.json`, {
         cache: "no-store",
         signal: request.signal,
       });
       if (!response.ok) throw new Error(`Dados indisponíveis (HTTP ${response.status}).`);
       const data = await response.json();
-      validateData(data);
+      validateData(data, days);
+      const summary = data.resumo;
       const entries = [];
       const nextLookup = new Map();
-      for (const [id, values] of Object.entries(data.values_by_hex_id)) {
-        if (!/^-?\d+_-?\d+$/.test(id) || !Array.isArray(values) || values.length !== 4 ||
-            values.some((value, index) => value !== null && (!Number.isFinite(value) || (index === 0 && value < 0))) ||
-            values[0] === null) {
-          throw new Error("Registro de hexágono inválido nos dados publicados.");
+      for (const values of data.celulas) {
+        if (!values || !Number.isSafeInteger(values.q) || !Number.isSafeInteger(values.r) ||
+            !Number.isSafeInteger(values.atual) || values.atual < 0 ||
+            ![values.esperado, values.excesso].every((value) => value === null || Number.isFinite(value)) ||
+            (values.esperado !== null && values.esperado < 0) ||
+            typeof values.destacada !== "boolean" ||
+            (values.destacada && (values.esperado === null || values.excesso === null)) ||
+            !(values.id_mancha === null || (Number.isSafeInteger(values.id_mancha) && values.id_mancha > 0))) {
+          throw new Error("Registro de célula inválido nos dados publicados.");
         }
-        const [q, r] = id.split("_").map(Number);
-        if (!Number.isSafeInteger(q) || !Number.isSafeInteger(r)) throw new Error("Identificador de hexágono inválido.");
-        const [lon, lat] = projection.forward(hexCenter(q, r));
+        const { q, r } = values;
+        const id = `${q}_${r}`;
+        if (nextLookup.has(id)) throw new Error("Célula duplicada nos dados publicados.");
+        const [lon, lat] = projection.forward(hexCenter(q, r, cellSide));
         if (!Number.isFinite(lon) || !Number.isFinite(lat)) throw new Error("Erro na projeção da grade.");
         entries.push({ q, r, lon, lat, values });
         nextLookup.set(id, values);
       }
+      validateTerritorial(data, days, nextLookup);
       if (request !== activeRequest) return;
-      lookup = nextLookup;
-      hexLayer.setEntries(entries);
-      currentPeriod = data.target_period_local;
+      const blocked = summary.veredito === "sem_veredito";
+      lookup = blocked ? new Map() : nextLookup;
+      hexLayer.setEntries(blocked ? [] : entries, false, blocked);
+      currentPeriod = { start: summary.periodo.inicio, end: summary.periodo.fim, timezone: summary.periodo.timezone };
       renderPeriod();
-      $("load-status").textContent = `${number.format(entries.length)} hexágonos com valores exibíveis.`;
-      $("baseline-label").textContent = `Referência: ${data.baseline_years_count}/10 anos com cobertura declarada`;
-      $("sensor-label").textContent = data.sensor_ref_periodo || "Sem referência histórica disponível";
+      const verdicts = { tipica: "Típica", pouco_comum: "Pouco comum", atipica: "Atípica", sem_veredito: "Sem veredito" };
+      $("distribution-verdict").textContent = verdicts[summary.veredito];
+      const percent = (value) => value === null ? "Indisponível" : `${number.format(value * 100)}%`;
+      $("distribution-d").textContent = percent(summary.d);
+      $("distribution-raw").textContent = percent(summary.d_bruto);
+      $("distribution-rank").textContent = summary.k === null ? "Indisponível" : `${summary.k}/${summary.n} anos`;
+      const explanations = {
+        total_atual_abaixo_do_minimo: "menos de 500 focos no período atual",
+        dias_sem_focos_no_periodo_atual: "há dias sem registros do sensor no território",
+        menos_de_cinco_anos_validos: "menos de cinco anos históricos válidos",
+        dias_sem_focos_no_territorio: "dias sem registros no território",
+        total_abaixo_do_minimo: "menos de 500 focos",
+        cobertura_utc_incompleta: "cobertura UTC incompleta",
+      };
+      const currentDays = summary.dias_sem_focos_no_territorio[summary.periodo.fim.slice(0, 4)] || [];
+      if (!Array.isArray(currentDays)) throw new Error("Dias sem registros inválidos.");
+      const daysNote = currentDays.length ? ` Dias sem registros: ${currentDays.map(formatDate).join(", ")}.` : "";
+      $("distribution-reason").textContent = blocked
+        ? `Sem veredito: ${summary.motivos_sem_veredito.map((reason) => explanations[reason] || reason).join("; ")}.${daysNote} Os valores de D, se disponíveis, são apenas diagnósticos; as células não são exibidas.`
+        : "Resultado exploratório: a classificação não é uma probabilidade.";
+      const total = summary.totais_por_ano[summary.periodo.fim.slice(0, 4)];
+      if (!Number.isSafeInteger(total) || total < 0) throw new Error("Total atual inválido.");
+      $("load-status").textContent = blocked
+        ? `${number.format(total)} focos. Células não exibidas para este período.`
+        : `${number.format(total)} focos; ${number.format(entries.length)} células com focos atuais ou históricos.`;
+      $("baseline-label").textContent = `Referência: ${summary.n}/10 anos disponíveis e válidos`;
+      $("sensor-label").textContent = "NPP-375 até 2019; NOAA-20 desde 2020";
+      const excluded = Object.entries(summary.anos_excluidos)
+        .map(([year, reasons]) => `${year} (${reasons.map((reason) => explanations[reason] || reason).join(", ")})`).join("; ");
+      $("distribution-years").textContent = `Anos usados: ${summary.anos_validos.join(", ") || "nenhum"}. Excluídos: ${excluded || "nenhum"}.`;
+      territorialData = data;
+      fires.setDistributionData(data);
+      renderTerritorialDistribution();
     } catch (error) {
-      $("layers-add").disabled = true;
-      $("layers-status").classList.add("error");
-      $("layers-status").textContent = `Gerenciador de camadas indisponível: ${error.message}`;
       if (error.name === "AbortError" || request !== activeRequest) return;
       $("period-label").textContent = "Indisponível";
       $("load-status").classList.add("error");
       $("load-status").textContent = `Não foi possível carregar os dados: ${error.message}`;
       $("baseline-label").textContent = "Referência histórica indisponível";
       $("sensor-label").textContent = "Verifique a atualização dos dados.";
+      $("distribution-verdict").textContent = "Indisponível";
+      $("distribution-years").textContent = "Anos usados e excluídos indisponíveis.";
+      $("distribution-reason").textContent = "";
+      for (const id of ["distribution-d", "distribution-raw", "distribution-rank"]) $(id).textContent = "—";
+      currentPeriod = null;
+      lookup = new Map();
+      clearSelection();
       hexLayer.setEntries(null, true);
     }
   }
@@ -648,10 +846,12 @@ function init() {
       $("thermal-panel").hidden = !thermalMode;
       const statistics = $("territory-statistics");
       if (thermalMode) $("thermal-panel").insertBefore(statistics, $("thermal-count-section"));
+      else if (anomaly) $("anomaly-panel").insertBefore(statistics, $("distribution-territory-heading").closest("section"));
       else $("fire-panel").insertBefore(statistics, $("trend-heading").closest("section"));
       $("thermal-territory-legend").hidden = !thermalMode;
       $("thermal-territory-info").hidden = !thermalMode;
-      $("fire-territory-info").hidden = thermalMode;
+      $("fire-territory-info").hidden = mode !== "fires";
+      $("distribution-territory-info").hidden = !anomaly;
       $("fire-map-legend").hidden = mode !== "fires";
       $("anomaly-map-legend").hidden = !anomaly;
       $("thermal-map-legend").hidden = !thermalMode;

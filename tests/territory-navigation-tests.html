@@ -44,7 +44,7 @@
   <section id="thermal-trend-section" hidden><button id="thermal-trend-back">Voltar</button><p id="thermal-trend-status"></p><div id="thermal-trend-content" hidden><div class="trend-visual" style="width: 320px"><canvas id="thermal-trend-chart"></canvas><div class="thermal-trend-dates"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div></div><p id="thermal-chart-error" hidden></p><div id="thermal-trend-values"></div></div></section>
   <p id="thermal-status"></p><span id="thermal-total"></span><span id="thermal-grouped"></span><span id="thermal-updated"></span>
   <script type="module">
-    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=43";
+    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=45";
     import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
     import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=27";
     import { thermalCountSeries, thermalCountAnalysis } from "../assets/js/thermal-count-trend.js?v=6";
@@ -679,8 +679,8 @@
       check("Manaus — AM (11)");
       clickText(menu, "Aplicar seleção");
       assert(document.getElementById("map-place").textContent === "Manaus - AM" &&
-        document.getElementById("map-description").textContent === "Anomalia · grade de 5 km" &&
-        document.getElementById("mobile-map-description").textContent === "Anomalia · grade de 5 km",
+        document.getElementById("map-description").textContent === "Distribuição experimental · região inteira" &&
+        document.getElementById("mobile-map-description").textContent === "Distribuição experimental · região inteira",
       "Município deve incluir UF também na anomalia, preservando a descrição da análise.");
       clickText(path, "Amazônia Legal");
       categorySearch("Municípios");
@@ -980,6 +980,35 @@
         total() === "1" &&
         document.querySelector("#monthly-list .monthly-value-current").firstChild.textContent === "1",
       "Selecionar uma TI deve preservar o filtro pai nos totais operacionais e mensais.");
+      controller.setDistributionData({ territorial: { grupos: [
+        { areas: fires.features[0].properties.areas, atual: 100 },
+        { areas: fires.features[1].properties.areas, atual: 50 },
+        { areas: fires.features[2].properties.areas, atual: 30 },
+      ] } });
+      controller.setMode("anomaly");
+      clickText(path, "Amazônia Legal");
+      categorySearch("Estados");
+      check("Pará (PA)");
+      clickText(menu, "Aplicar seleção");
+      clickText(path, "+");
+      clickText(menu, "Terras indígenas");
+      clickText(path, "Terras indígenas");
+      check("Terra indígena (5)");
+      clickText(menu, "Aplicar seleção");
+      assert(document.getElementById("territory-list-summary").textContent.includes("100 focos") &&
+        rankRow("Terra indígena").querySelector(".territory-rank-count").textContent === "100",
+      "A análise regional deve usar suas próprias contagens, respeitando a interseção com o estado.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
+      browseCategory("Unidades de conservação");
+      assert(document.getElementById("territory-list-summary").textContent.includes("180 focos") &&
+        rankRow("Parque").querySelector(".territory-rank-count").textContent === "150" &&
+        rankRow("Reserva").querySelector(".territory-rank-count").textContent === "130",
+      "UCs sobrepostas devem somar uma vez na seleção e independentemente em cada linha.");
+      controller.setDistributionData(null);
+      assert(rankRow("Parque").getAttribute("aria-label").includes("dados indisponíveis"),
+        "Sem dados de distribuição não devem aparecer contagens antigas.");
+      controller.setMode("fires");
       let thermalChanges = 0;
       const unsubscribe = controller.onSelectionChange(() => { thermalChanges += 1; });
       const thermalFeatures = fires.features.map((feature, index) => ({

@@ -2,7 +2,7 @@ import { GOES_LAYERS, GoesTimelineController } from "./goes19-player.js?v=12";
 import { createSentinelLayer } from "./sentinel2-layer.js?v=3";
 import { formatDateTime, getTimeZone, onTimeZoneChange } from "./time-zone.js";
 import { FIRE_AGE_BANDS } from "./fire-age.js?v=2";
-import { ANOMALY_LEGEND } from "./grid.js?v=2";
+import { DISTRIBUTION_LEGEND } from "./grid.js?v=3";
 
 const layerDefinitions = [
   { id: "tis", name: "Terras indígenas", category: "vector", color: "#d99b53", path: "./data/live/limites_tis.geojson",
@@ -27,7 +27,7 @@ const ucSpheres = [
 ];
 const territorialLegends = {
   fires: FIRE_AGE_BANDS.map(({ key, label }) => ({ id: key, name: label, color: `var(--fire-${key})` })),
-  anomaly: ANOMALY_LEGEND.map(({ color, label }) => ({ id: color, name: label, color })),
+  anomaly: DISTRIBUTION_LEGEND.map(({ color, label }) => ({ id: color, name: label, color })),
   thermal: [
     { id: "active", name: "Ativa na hora mais recente", color: "var(--brand-highlight)" },
     { id: "inactive", name: "Sem detecção na hora mais recente", color: "#94a3b8" },

@@ -16,8 +16,8 @@ Os tokens globais estão em `assets/css/style.css`, em `:root`:
 - `--bg-*`, `--border-*` e `--text-*`: superfícies, divisórias e tipografia.
 - `--status-*`: estados operacionais, sempre acompanhados de texto.
 - `--chart-*`: séries de gráficos futuros, sem substituir paletas científicas.
-- `--anomaly-*`: cores existentes da legenda cartográfica. Devem corresponder
-  aos valores de `anomalyColor` em `assets/js/grid.js`.
+- A distribuição espacial usa as cores de `DISTRIBUTION_LEGEND` em
+  `assets/js/grid.js`, compartilhadas com o gerenciador de camadas.
 - `--shadow-*`, `--radius-*`, `--transition-*` e `--focus-ring`: efeitos,
   dimensões e foco de teclado.
 - `--body`, `--display` e `--mono`: Inter, Space Grotesk e JetBrains Mono quando
@@ -141,8 +141,31 @@ os originais.
   expansível “Entenda o dado”; a última detecção permanece visível fora dela.
 - A legenda térmica apresenta símbolos e nota em uma linha, com rolagem horizontal
   por toque ou teclado quando necessário.
-- A legenda da anomalia de focos também fica no mapa, em uma linha rolável,
-  com escala por hexágono, indicação de base insuficiente e nota sobre áreas sem cor.
+- A análise experimental de distribuição de focos substitui a visualização de
+  desvio por hexágono. Usa células de lado 25 km e mostra resultado, distâncias
+  ajustada e bruta, posição histórica, anos utilizados e excluídos e limitações.
+  Seu recorte compreende os nove estados integrais, incluindo todo o Maranhão.
+  O mapa distingue células com excesso destacado das demais; filtros de legenda
+  afetam somente o mapa. Sem veredito, não apresenta células e identifica o motivo.
+  A legenda fica junto ao mapa e avisa que ausência de cor não indica ausência
+  de fogo. A classificação é exploratória, não uma probabilidade ou decisão
+  operacional, e depende da escala, da janela e dos sensores.
+  Estados, municípios, UCs e TIs detalham o resultado regional sem recalcular
+  D ou veredito. Os focos e a referência regional são atribuídos aos territórios
+  pelos centros da grade de lado 2,5 km, não pelos pontos originais; a referência
+  usa, em cada célula fina, a média das proporções regionais dos anos válidos,
+  multiplicada pelo total regional atual. Os totais de áreas sobrepostas não
+  devem ser somados, mas cada célula fina conta uma vez na seleção múltipla.
+  Centros fora dos limites podem fazer a soma dos recortes diferir do total
+  regional; o esperado não é a média histórica absoluta de focos.
+  Células e manchas destacadas são regionais e podem cruzar os limites.
+  A série diária mostra focos nas células destacadas da janela selecionada,
+  aplicadas igualmente aos últimos 30 dias; mudar a janela pode alterar toda a
+  série. Dias sem registros na região são identificados, não tratados como zero.
+  Sem veredito regional, referência territorial e série destacada ficam ocultas.
+- O workflow diário gera e publica `distribuicao_focos_{dias}d.json` para os
+  cinco períodos. Após publicar esta versão, execute primeiro a atualização
+  diária completa para disponibilizar os arquivos antes das atualizações parciais.
 - Estatísticas territoriais térmicas usam os mesmos recortes e navegação dos
   focos, mas contam agrupamentos pelo ponto da última detecção. Barras separadas
   mostram ativos e inativos, na escala do maior total da lista. O ranking prioriza

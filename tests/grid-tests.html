@@ -36,6 +36,14 @@
             throw new Error(`Incorrect hexagon side: ${q}_${r}`);
           }
         }
+        const distributionCenter = hexCenter(-29, 258, 25000);
+        const distributionVertices = hexVertices(-29, 258, 25000);
+        const distributionHit = hexAt(...distributionCenter, 25000);
+        if (distributionHit[0] !== -29 || distributionHit[1] !== 258 ||
+            Math.abs(Math.hypot(distributionVertices[0][0] - distributionVertices[1][0],
+              distributionVertices[0][1] - distributionVertices[1][1]) - 25000) > 1e-6) {
+          throw new Error("Distribution grid scale or selection mismatch");
+        }
       }
       if (anomalyColor([1, 0, 1, null]) !== "#bb91d8" ||
           anomalyColor([1, null, null, null]) !== "#bb91d8" ||

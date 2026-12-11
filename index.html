@@ -9,14 +9,14 @@
   <link rel="icon" href="./assets/img/polo-amazonia-icon.png?v=2" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=101">
+  <link rel="stylesheet" href="./assets/css/style.css?v=102">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=102"></script>
+  <script type="module" src="./assets/js/map.js?v=104"></script>
 </head>
 <body>
   <header class="topbar">
@@ -89,14 +89,11 @@
             <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
           </ul>
         </section>
-        <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda de desvio da média por hexágono. Deslize ou use as setas para visualizar toda a legenda." hidden>
-          <h2>DESVIO DA MÉDIA · POR HEXÁGONO</h2>
-          <div class="anomaly-legend-scale">
-            <div class="legend-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-            <div class="legend-labels"><span>Menos focos</span><span>Média</span><span>Mais focos</span></div>
-          </div>
-          <div class="legend-extra"><span class="purple-swatch"></span> Sem média histórica ou sem base para cálculo percentual</div>
-          <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Hexágonos sem focos atuais e sem focos na média não são desenhados. A ausência de cor fora da área não indica ausência de fogo.</span>
+        <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda experimental da distribuição de focos. Deslize ou use as setas para visualizar toda a legenda." hidden>
+          <h2>DISTRIBUIÇÃO EXPERIMENTAL · CÉLULAS DE 50 KM</h2>
+          <span><i class="distribution-highlight"></i> Excesso destacado</span>
+          <span><i class="distribution-other"></i> Demais células</span>
+          <span class="map-legend-note">Ausência de cor não indica ausência de fogo. Sem veredito, o mapa não apresenta células.</span>
         </section>
         <section id="thermal-map-legend" class="fire-map-legend map-legend-inline thermal-map-legend" tabindex="0" aria-label="Legenda de anomalia térmica. Deslize ou use as setas para visualizar toda a legenda." hidden>
           <h2>ANOMALIA TÉRMICA · GOES-19</h2>
@@ -295,6 +292,11 @@
               <p>Cada agrupamento é contado uma vez pelo ponto da sua última detecção. Em áreas sobrepostas, uma anomalia pode aparecer em mais de um território, mas é contada uma só vez no total da seleção.</p>
               <p>Shift + clique em um limite adiciona áreas do mesmo tipo; o menu territorial também permite seleção múltipla. A seta à esquerda da linha retorna ao nível anterior.</p>
             </details>
+            <details id="distribution-territory-info" class="fire-info" hidden>
+              <summary>Sobre as estatísticas territoriais</summary>
+              <p>O ranking conta focos da série de referência atribuídos pelo centro da grade de 5 km. Os valores individuais podem se sobrepor; na seleção múltipla, cada célula fina é contada uma vez.</p>
+              <p>As células destacadas e o veredito são regionais, não uma classificação do território selecionado.</p>
+            </details>
           </section>
           <section class="control-section" aria-labelledby="trend-heading">
             <div class="section-title"><h2 id="trend-heading">EVOLUÇÃO DOS FOCOS</h2><span>30 DIAS</span></div>
@@ -347,7 +349,8 @@
           </section>
         </div>
         <div id="anomaly-panel" hidden>
-        <p class="intro">Compare os focos detectados com a média dos mesmos dias nos dez anos anteriores.</p>
+        <p class="intro">Distribuição espacial experimental dos focos nos nove estados integrais, incluindo todo o Maranhão. A seleção territorial detalha o resultado regional, sem recalcular o veredito. Não mede área queimada ou risco.</p>
+        <p class="fire-info"><strong>Resultado exploratório:</strong> sensível à escala e aos satélites; não use isoladamente para decisões operacionais.</p>
 
         <section class="control-section" aria-labelledby="period-heading">
           <div class="section-title"><h2 id="period-heading">PERÍODO DE ANÁLISE</h2><span>DIAS COMPLETOS</span></div>
@@ -362,17 +365,49 @@
           <p id="load-status" class="status-message" role="status" aria-live="polite">Carregando dados do INPE…</p>
         </section>
 
+        <section class="control-section" aria-labelledby="distribution-heading">
+          <div class="section-title"><h2 id="distribution-heading">DISTRIBUIÇÃO ESPACIAL</h2><span>EXPERIMENTAL</span></div>
+          <div class="metrics">
+            <div><span>RESULTADO</span><strong id="distribution-verdict">Aguardando…</strong></div>
+            <div><span>D AJUSTADO</span><strong id="distribution-d">—</strong></div>
+            <div><span>D BRUTO</span><strong id="distribution-raw">—</strong></div>
+            <div><span>POSIÇÃO HISTÓRICA</span><strong id="distribution-rank">—</strong></div>
+          </div>
+          <p id="distribution-reason" class="fire-info" role="status"></p>
+          <p class="fire-info">D é uma distância entre distribuições, não o percentual de focos anormais. A posição compara D com os anos anteriores e não é uma probabilidade.</p>
+        </section>
+
+        <section class="control-section" aria-labelledby="distribution-territory-heading">
+          <div class="section-title"><h2 id="distribution-territory-heading">DETALHE TERRITORIAL</h2><span>RESULTADO REGIONAL</span></div>
+          <p id="distribution-territory-status" class="status-message" role="status">Aguardando dados…</p>
+          <div class="metrics">
+            <div><span>FOCOS NO PERÍODO</span><strong id="distribution-territory-current">—</strong></div>
+            <div><span>ESPERADOS REGIONAIS</span><strong id="distribution-territory-expected">—</strong></div>
+            <div><span>DIFERENÇA</span><strong id="distribution-territory-difference">—</strong></div>
+            <div><span>FOCOS EM CÉLULAS DESTACADAS</span><strong id="distribution-territory-highlighted">—</strong></div>
+            <div><span>CÉLULAS DESTACADAS</span><strong id="distribution-territory-cells">—</strong></div>
+            <div><span>MANCHAS REGIONAIS</span><strong id="distribution-territory-spots">—</strong></div>
+          </div>
+          <p class="fire-info">O esperado distribui o total regional atual segundo as proporções históricas; não é média histórica de focos nem veredito local. A atribuição usa centros da grade de 5 km, não pontos originais; centros podem cair fora dos limites. Células de 50 km cruzam territórios, e UCs e TIs podem se sobrepor.</p>
+        </section>
+
+        <section class="control-section" aria-labelledby="distribution-daily-heading">
+          <div class="section-title"><h2 id="distribution-daily-heading">EVOLUÇÃO DIÁRIA</h2><span>30 DIAS</span></div>
+          <p id="distribution-daily-status" class="status-message" role="status">Aguardando dados…</p>
+          <p class="fire-info">Focos nas células destacadas pela janela regional selecionada. A mesma seleção de células é aplicada aos 30 dias; mudar a janela pode alterar toda a série.</p>
+          <details class="trend-details"><summary>Ver valores diários</summary><div id="distribution-daily-values"></div></details>
+        </section>
 
         <section class="control-section details" aria-labelledby="detail-heading">
-          <div class="section-title"><h2 id="detail-heading">DETALHE DO HEXÁGONO</h2><span>SELEÇÃO NO MAPA</span></div>
-          <p id="selection-empty" class="subtle">Selecione um hexágono colorido no mapa.</p>
+          <div class="section-title"><h2 id="detail-heading">DETALHE DA CÉLULA</h2><span>SELEÇÃO NO MAPA</span></div>
+          <p id="selection-empty" class="subtle">Selecione uma célula colorida no mapa.</p>
           <div id="selection" hidden>
-            <div class="hex-id">HEXÁGONO <strong id="hex-id"></strong></div>
+            <div class="hex-id">CÉLULA <strong id="hex-id"></strong></div>
             <div class="metrics">
               <div><span>FOCOS NO PERÍODO</span><strong id="metric-current"></strong></div>
-              <div><span>MÉDIA HISTÓRICA</span><strong id="metric-mean"></strong></div>
-              <div><span>DESVIO EM FOCOS</span><strong id="metric-difference"></strong></div>
-              <div><span>DESVIO PERCENTUAL</span><strong id="metric-percent"></strong></div>
+              <div><span>ESPERADOS NA DISTRIBUIÇÃO</span><strong id="metric-mean"></strong></div>
+              <div><span>EXCESSO</span><strong id="metric-difference"></strong></div>
+              <div><span>CLASSE</span><strong id="metric-percent"></strong></div>
             </div>
           </div>
         </section>
@@ -380,8 +415,9 @@
         <section class="method">
           <div class="method-title">SOBRE OS DADOS</div>
           <p><strong id="baseline-label">Referência histórica</strong><br><span id="sensor-label">NPP-375 e NOAA-20</span></p>
-          <p>Anomalia: INPE BDQueimadas · janelas diárias definidas em Manaus. Os limites exibidos abrangem as janelas, não todo o intervalo entre elas. A cobertura declarada dos arquivos não comprova disponibilidade diária do sensor.</p>
-          <p>PM2.5 e demais análises ainda não estão disponíveis nesta versão.</p>
+          <p id="distribution-years">Anos usados e excluídos: aguardando dados.</p>
+          <p>INPE BDQueimadas · janelas diárias das 10h às 22h em Manaus; não são 24 horas contínuas. A cobertura declarada não comprova disponibilidade diária do sensor.</p>
+          <p>Células de aproximadamente 50 km de ponta a ponta. NPP-375 até 2019 e NOAA-20 desde 2020 possuem observações diferentes. A localização, a escala, a janela e a referência podem alterar o resultado. Dias zerados são suspeitos, mas não comprovam falha nem ausência de fogo.</p>
         </section>
         </div>
       </div>
