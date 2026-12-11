@@ -373,6 +373,9 @@ button, a { transition: color var(--transition-fast), background-color var(--tra
 .thermal-map-legend i { width: 10px; height: 10px; flex: none; border: 1px solid #fff3c4; border-radius: 50%; }
 .thermal-map-legend .thermal-active { background: var(--brand-highlight); }
 .thermal-map-legend .thermal-inactive { border: 0; background: #94a3b8; }
+@media (max-width: 800px) {
+  .thermal-marker-active { transform-box: fill-box; transform-origin: center; transform: scale(1.25); }
+}
 @media (min-width: 801px) {
   .fire-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px 14px; }
   .map-area.layers-open .fire-legend { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; padding-bottom: 5px; pointer-events: auto; scrollbar-color: var(--text-secondary) transparent; scrollbar-width: thin; }

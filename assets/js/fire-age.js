@@ -1,12 +1,12 @@
 export const FIRE_AGE_BANDS = [
-  { key: "6h", maxHours: 6 },
-  { key: "12h", maxHours: 12 },
-  { key: "24h", maxHours: 24 },
-  { key: "3d", maxHours: 72 },
-  { key: "7d", maxHours: 168 },
-  { key: "15d", maxHours: 360 },
-  { key: "30d", maxHours: 720 },
-  { key: "90d", maxHours: 2160 },
+  { key: "6h", maxHours: 6, label: "Menos de 6h" },
+  { key: "12h", maxHours: 12, label: "6h a menos de 12h" },
+  { key: "24h", maxHours: 24, label: "12h a menos de 24h" },
+  { key: "3d", maxHours: 72, label: "1d a menos de 3d" },
+  { key: "7d", maxHours: 168, label: "3d a menos de 7d" },
+  { key: "15d", maxHours: 360, label: "7d a menos de 15d" },
+  { key: "30d", maxHours: 720, label: "15d a menos de 30d" },
+  { key: "90d", maxHours: 2160, label: "30d a menos de 90d" },
 ];
 
 export function fireAgeBand(timestamp, endTimestamp) {

@@ -1,4 +1,4 @@
-import { fireAgeBand, FIRE_AGE_BANDS } from "./fire-age.js";
+import { fireAgeBand, FIRE_AGE_BANDS } from "./fire-age.js?v=2";
 import { initEvolucaoFocos } from "./fire-trend.js?v=14";
 import { formatDateTime, getTimeZone, onTimeZoneChange } from "./time-zone.js";
 
@@ -114,6 +114,7 @@ export function initOperationalFires(map, L) {
   let currentWindow = "7d";
   let satellite = "ambos";
   let bandOnly = false;
+  let visibleBands = new Set(FIRE_AGE_BANDS.map((band) => band.key));
   let request;
   let states;
   let municipalities;
@@ -179,7 +180,7 @@ export function initOperationalFires(map, L) {
       const bounds = this.map.getBounds().pad(0.02);
       context.globalAlpha = 0.85;
       for (const entry of selectedEntries) {
-        if (!bounds.contains([entry.lat, entry.lon])) continue;
+        if (!visibleBands.has(entry.band) || !bounds.contains([entry.lat, entry.lon])) continue;
         const point = this.map.latLngToContainerPoint([entry.lat, entry.lon]);
         context.beginPath();
         context.arc(point.x, point.y, 3, 0, Math.PI * 2);
@@ -196,7 +197,7 @@ export function initOperationalFires(map, L) {
     let best;
     let distance = 8;
     for (const entry of selectedEntries) {
-      if (!bounds.contains([entry.lat, entry.lon])) continue;
+      if (!visibleBands.has(entry.band) || !bounds.contains([entry.lat, entry.lon])) continue;
       const projected = map.latLngToContainerPoint([entry.lat, entry.lon]);
       const next = projected.distanceTo(point);
       if (next <= distance) { best = entry; distance = next; }
@@ -1473,6 +1474,10 @@ export function initOperationalFires(map, L) {
     },
     setAnalysisVisible(value) {
       analysisVisible = value;
+    },
+    setVisibleBands(bands) {
+      visibleBands = new Set(bands);
+      if (map.hasLayer(fireLayer)) fireLayer.schedule();
     },
     setVisible(value) {
       this.setMode(value ? "fires" : "anomaly");

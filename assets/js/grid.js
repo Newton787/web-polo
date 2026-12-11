@@ -1,6 +1,15 @@
 export const HEX_SIDE_M = 2500;
 const SQRT3 = Math.sqrt(3);
 
+export const ANOMALY_LEGEND = [
+  { color: "#3a83a8", label: "Abaixo de -50%" },
+  { color: "#8ac0d1", label: "-50% a menos de 0%" },
+  { color: "#a7b3a5", label: "Na média ou percentual indisponível" },
+  { color: "#e2a04b", label: "Acima de 0% a 100%" },
+  { color: "#df654d", label: "Acima de 100%" },
+  { color: "#bb91d8", label: "Sem média histórica ou sem base percentual" },
+];
+
 export function hexCenter(q, r) {
   return [SQRT3 * HEX_SIDE_M * (q + r / 2), 1.5 * HEX_SIDE_M * r];
 }
@@ -37,11 +46,10 @@ export function hexAt(x, y) {
 
 export function anomalyColor(values) {
   const [current, mean, , percent] = values;
-  if (mean === null) return "#bb91d8";
-  if (mean === 0 && current > 0) return "#bb91d8";
-  if (percent < -50) return "#3a83a8";
-  if (percent < 0) return "#8ac0d1";
-  if (percent === 0 || percent === null) return "#a7b3a5";
-  if (percent <= 100) return "#e2a04b";
-  return "#df654d";
+  if (mean === null || (mean === 0 && current > 0)) return ANOMALY_LEGEND[5].color;
+  if (percent < -50) return ANOMALY_LEGEND[0].color;
+  if (percent < 0) return ANOMALY_LEGEND[1].color;
+  if (percent === 0 || percent === null) return ANOMALY_LEGEND[2].color;
+  if (percent <= 100) return ANOMALY_LEGEND[3].color;
+  return ANOMALY_LEGEND[4].color;
 }

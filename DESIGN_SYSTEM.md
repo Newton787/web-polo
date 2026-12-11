@@ -119,10 +119,13 @@ os originais.
   janelas da anomalia de focos continuam definidas em Manaus. O gráfico diário
   identifica os limites dos intervalos convertidos, incluindo o dia parcial.
 - Análises: o botão de seleção identifica a análise; não repetir seu título no
-  painel. Descrições metodológicas podem ser mantidas.
+  painel. Descrições metodológicas podem ser mantidas. No gerenciador de camadas,
+  a legenda da inteligência territorial acompanha a análise selecionada e
+  permite ocultar cada classe apenas no mapa, sem alterar contagens ou estatísticas.
+  As escolhas são mantidas ao alternar entre análises.
 - Anomalia térmica: um ponto GOES-19 por agrupamento, métricas e recortes
   territoriais baseados no ponto representativo. A janela de 72 horas termina
-  no fim do intervalo de dez minutos da varredura NOAA GOES-19 ABI-L2-FDCF mais recente para a
+  no fim do intervalo de dez minutos da varredura NOAA GOES-19 ABI-L2-FDCF mais recente nos
   limites dos nove estados integrais, incluindo todo o Maranhão. São aceitas as classes
   10, 11, 30 e 31; elas não eliminam falsos alarmes. O horário é o início da
   varredura, não a hora exata de observação do pixel. Sua idade é exibida quando
@@ -132,7 +135,8 @@ os originais.
   global; no mapa, as inativas perdem opacidade linearmente conforme a idade
   da última detecção do grupo, de 100% no fim da janela a 0%
   no limite de 72 horas. A ausência de detecção não comprova
-  que o fogo esteja extinto. Dados são provisórios.
+  que o fogo esteja extinto. Dados são provisórios. No celular, os pontos ativos
+  têm raio 25% maior para facilitar a seleção; os demais permanecem inalterados.
 - A introdução térmica e as informações sobre o GOES-19 ficam na caixa
   expansível “Entenda o dado”; a última detecção permanece visível fora dela.
 - A legenda térmica apresenta símbolos e nota em uma linha, com rolagem horizontal

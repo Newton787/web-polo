@@ -28,6 +28,19 @@
         const layersEyebrow = layers.querySelector(".layers-body > .eyebrow");
         const invite = doc.querySelector(".polo-scroll-trigger");
         await waitFor(() => viewport.classList.contains("is-mobile-ready"));
+        const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+        const activeMarker = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+        const inactiveMarker = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+        for (const [marker, className] of [[activeMarker, "thermal-marker-active"], [inactiveMarker, "thermal-marker-inactive"]]) {
+          marker.setAttribute("class", className);
+          marker.setAttribute("cx", "15");
+          marker.setAttribute("cy", "15");
+          marker.setAttribute("r", "5");
+          svg.append(marker);
+        }
+        doc.body.append(svg);
+        assert(activeMarker.getBoundingClientRect().width === 12.5 && inactiveMarker.getBoundingClientRect().width === 10,
+          "No celular, somente o ponto térmico ativo deve ser 25% maior.");
         assert(win.getComputedStyle(layersEyebrow).display === "none",
           "O título e a linha do gerenciador devem ficar ocultos no celular.");
         assert(win.getComputedStyle(doc.getElementById("reference-clock")).display === "none" &&
@@ -87,14 +100,17 @@
         for (const mode of ["anomaly", "thermal", "fires"]) {
           doc.getElementById(`mode-${mode}`).click();
           assert(analysisPanes.every((pane) => pane.style.visibility === "hidden") &&
-            boundaryPane.style.visibility !== "hidden" && analysisToggle.getAttribute("aria-pressed") === "false",
+            boundaryPane.style.visibility !== "hidden" &&
+            doc.querySelector('.layer-card[data-layer-id="territorial"] .layer-visibility').getAttribute("aria-pressed") === "false",
           "Trocar de análise deve preservar a visibilidade sem ocultar os limites.");
         }
-        analysisToggle.click();
+        const restoredCard = doc.querySelector('.layer-card[data-layer-id="territorial"]');
+        restoredCard.querySelector(".layer-visibility").click();
         assert(analysisPanes.every((pane) => pane.style.visibility === "" && pane.style.opacity === "0.4"),
           "Mostrar a análise deve preservar a opacidade após trocar de modo.");
-        analysisRange.value = "100";
-        analysisRange.dispatchEvent(new win.Event("input", { bubbles: true }));
+        const restoredRange = restoredCard.querySelector(".layer-opacity");
+        restoredRange.value = "100";
+        restoredRange.dispatchEvent(new win.Event("input", { bubbles: true }));
         const temporalProbe = doc.createElement("div");
         temporalProbe.className = "layer-temporal";
         layers.append(temporalProbe);
@@ -182,6 +198,9 @@
         assert(!layers.inert, "A seta esquerda deve abrir camadas.");
         frame.style.width = "1200px";
         await waitFor(() => layers.parentElement.id === "layers-drawer");
+        assert(activeMarker.getBoundingClientRect().width === 10 && inactiveMarker.getBoundingClientRect().width === 10,
+          "No desktop, ambos os pontos térmicos devem manter o tamanho original.");
+        svg.remove();
         assert(!territory.inert && layers.inert, "Desktop deve restaurar o drawer fechado.");
         assert(win.getComputedStyle(layersEyebrow).display !== "none" &&
           win.getComputedStyle(layersEyebrow.querySelector(".eyebrow-line")).display !== "none",

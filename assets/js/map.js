@@ -1,9 +1,9 @@
-import { anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js";
+import { ANOMALY_LEGEND, anomalyColor, hexAt, hexCenter, hexVertices } from "./grid.js?v=2";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=42";
-import { initThermalAnomaly } from "./thermal-anomaly.js?v=26";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=43";
+import { initThermalAnomaly } from "./thermal-anomaly.js?v=27";
 import { formatDateTime, getTimeZone, initTimeZone, onTimeZoneChange, wallTimeToInstant } from "./time-zone.js";
-import { initLayersManager } from "./layers-manager.js?v=24";
+import { initLayersManager } from "./layers-manager.js?v=25";
 
 const $ = (id) => document.getElementById(id);
 const expectedFields = ["focos_atual_noaa20", "media_10a_ref", "desvio_abs", "desvio_pct"];
@@ -418,6 +418,7 @@ function init() {
   let selectedHex = null;
   let analysisVisible = true;
   let analysisOpacity = 1;
+  let visibleAnomalyColors = new Set(ANOMALY_LEGEND.map((item) => item.color));
 
   const HexLayer = L.Layer.extend({
     onAdd(currentMap) {
@@ -477,6 +478,8 @@ function init() {
       context.globalAlpha = 0.78;
       for (const entry of this.entries) {
         if (entry.lat < south || entry.lat > north || entry.lon < west || entry.lon > east) continue;
+        const color = anomalyColor(entry.values);
+        if (!visibleAnomalyColors.has(color)) continue;
         const vertices = hexVertices(entry.q, entry.r);
         context.beginPath();
         vertices.forEach((vertex, index) => {
@@ -486,7 +489,7 @@ function init() {
           else context.lineTo(point.x, point.y);
         });
         context.closePath();
-        context.fillStyle = anomalyColor(entry.values);
+        context.fillStyle = color;
         context.fill();
         if (selectedHex && entry.q === selectedHex.q && entry.r === selectedHex.r) {
           context.save();
@@ -499,7 +502,7 @@ function init() {
         drawn += 1;
       }
       if (drawn === 0) {
-        hint.textContent = "Nenhum hexágono colorido nesta área e período.";
+        hint.textContent = "Nenhum hexágono visível nesta área e período.";
         hint.hidden = false;
       } else {
         hint.hidden = true;
@@ -517,9 +520,21 @@ function init() {
     if (!shown) $("map-hint").hidden = true;
     else if (map.hasLayer(hexLayer)) hexLayer.schedule();
   }
-  initLayersManager(map, L, basemapLayers, {
+  const layersManager = initLayersManager(map, L, basemapLayers, {
     setOpacity(value) { analysisOpacity = value; applyAnalysisAppearance(); },
     setVisible(value) { analysisVisible = value; applyAnalysisAppearance(); },
+    setVisibleCategories(mode, categories) {
+      if (mode === "fires") fires.setVisibleBands(categories);
+      else if (mode === "thermal") thermal.setVisibleCategories(categories);
+      else if (mode === "anomaly") {
+        visibleAnomalyColors = new Set(categories);
+        if (selectedHex) {
+          const values = lookup.get(`${selectedHex.q}_${selectedHex.r}`);
+          if (values && !visibleAnomalyColors.has(anomalyColor(values))) clearSelection();
+        }
+        if (map.hasLayer(hexLayer)) hexLayer.schedule();
+      }
+    },
   });
   let lookup = new Map();
 
@@ -537,7 +552,7 @@ function init() {
     const [q, r] = hexAt(x, y);
     const id = `${q}_${r}`;
     const values = lookup.get(id);
-    return values ? { id, values, q, r } : null;
+    return values && visibleAnomalyColors.has(anomalyColor(values)) ? { id, values, q, r } : null;
   }
 
   function selectHex({ id, values, q, r }) {
@@ -647,6 +662,7 @@ function init() {
       }
       fires.setMode(mode);
       thermal.setVisible(thermalMode);
+      layersManager.setTerritorialMode(mode);
       if (anomaly) {
         hexLayer.addTo(map);
         if (!anomalyLoaded) { anomalyLoaded = true; loadPeriod(7); }

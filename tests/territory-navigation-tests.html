@@ -44,9 +44,9 @@
   <section id="thermal-trend-section" hidden><button id="thermal-trend-back">Voltar</button><p id="thermal-trend-status"></p><div id="thermal-trend-content" hidden><div class="trend-visual" style="width: 320px"><canvas id="thermal-trend-chart"></canvas><div class="thermal-trend-dates"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div></div><p id="thermal-chart-error" hidden></p><div id="thermal-trend-values"></div></div></section>
   <p id="thermal-status"></p><span id="thermal-total"></span><span id="thermal-grouped"></span><span id="thermal-updated"></span>
   <script type="module">
-    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=42";
+    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=43";
     import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
-    import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=26";
+    import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=27";
     import { thermalCountSeries, thermalCountAnalysis } from "../assets/js/thermal-count-trend.js?v=6";
     import { formatDateTime, setTimeZone, wallTimeToInstant } from "../assets/js/time-zone.js";
     setTimeZone("UTC");
@@ -553,6 +553,19 @@
       pointsVisible = false;
       clickText(path, "Amazônia Legal");
       clickText(menu, "Toda a Amazônia Legal");
+      const countBeforeBandFilter = total();
+      controller.setVisibleBands([]);
+      assert(total() === countBeforeBandFilter, "Ocultar faixas no mapa não deve alterar estatísticas.");
+      pointsVisible = true;
+      popupContent = null;
+      stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT")
+        .click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
+      assert(!popupContent && document.getElementById("map-place").textContent === "Mato Grosso",
+        "Focos de faixas ocultas não devem interceptar cliques.");
+      controller.setVisibleBands(["6h", "12h", "24h", "3d", "7d", "15d", "30d", "90d"]);
+      pointsVisible = false;
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
       rankRow("Pará").click();
       assert(document.getElementById("map-place").textContent === "Pará" &&
         document.getElementById("map-description").textContent === "Focos de calor · limites simplificados",
@@ -1036,14 +1049,16 @@
         type: "FeatureCollection", features: [feature],
         metadata: { source: "NOAA GOES-19 ABI-L2-FDCF", generated_utc: "2026-01-08T00:30:00Z", latest_detection_utc: "2026-01-08T00:20:00Z", latest_scan_utc: "2026-01-08T00:20:00Z", window_end_utc: "2026-01-08T00:29:59.999999Z", window_minutes: 4320, missing_scans: 2 },
       }) });
-      let markerEvents;
+      let markerEvents, markerOptions, markerCount = 0;
       let selectionChanged;
       let matches = true;
       let popupClosed = false;
       const thermalMap = { createPane: () => document.createElement("div"), hasLayer: () => true,
         removeLayer() {}, closePopup() { popupClosed = true; markerEvents.popupclose(); } };
-      const thermalLayer = { addTo() { return this; }, clearLayers() {} };
-      const thermalL = { layerGroup: () => thermalLayer, circleMarker: () => {
+      const thermalLayer = { addTo() { return this; }, clearLayers() { markerCount = 0; } };
+      const thermalL = { layerGroup: () => thermalLayer, circleMarker: (position, options) => {
+        markerOptions = options;
+        markerCount++;
         markerEvents = {};
         return { bindPopup() { return this; }, on(name, callback) { markerEvents[name] = callback; return this; }, addTo() { return this; } };
       } };
@@ -1054,6 +1069,13 @@
       await new Promise((resolve) => setTimeout(resolve, 0));
       assert(document.getElementById("thermal-status").textContent.includes("2 varreduras ausentes"),
         "O painel deve avisar quando o histórico NOAA estiver incompleto.");
+      assert(markerOptions.radius === 5 && markerOptions.className.includes("thermal-marker-active"),
+        "O ponto ativo deve usar a classe responsiva da legenda.");
+      thermal.setVisibleCategories(new Set(["inactive"]));
+      assert(markerCount === 0 && document.getElementById("thermal-total").textContent === "1",
+        "Ocultar ativos remove os pontos do mapa sem alterar a contagem.");
+      thermal.setVisibleCategories(new Set(["active", "inactive"]));
+      assert(markerCount === 1, "Religar ativos deve restaurar os pontos.");
       const territorySection = document.getElementById("territory-statistics");
       const countSection = document.getElementById("thermal-count-section");
       const trendSection = document.getElementById("thermal-trend-section");

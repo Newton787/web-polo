@@ -16,7 +16,7 @@
     </section>
   </aside>
   <script type="module">
-    import { initLayersManager } from "../assets/js/layers-manager.js?v=24";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=25";
     import { createTemporalLayerControls } from "../assets/js/temporal-layer-controls.js?v=1";
     import { getTimeZone, setTimeZone } from "../assets/js/time-zone.js";
 
@@ -53,7 +53,9 @@
       },
     };
     const base = { opacity: 1, setOpacity(value) { this.opacity = value; }, addTo() { selected.add(this); } };
-    const territorial = { opacity: 1, visible: true, setOpacity(value) { this.opacity = value; }, setVisible(value) { this.visible = value; } };
+    const territorial = { opacity: 1, visible: true, selected: {},
+      setOpacity(value) { this.opacity = value; }, setVisible(value) { this.visible = value; },
+      setVisibleCategories(mode, categories) { this.selected[mode] = new Set(categories); } };
     selected.add(base);
     const calls = new Map();
     window.fetch = async (url) => {
@@ -77,25 +79,47 @@
     const order = () => [...document.querySelectorAll(".layer-card")].map((element) => element.dataset.layerId).join(",");
 
     try {
-      initLayersManager(map, L, [base], territorial);
+      const manager = initLayersManager(map, L, [base], territorial);
       const territorialCard = card("territorial");
-      const territorialRange = territorialCard.querySelector("input");
-      const territorialVisibility = territorialCard.querySelector(".layer-visibility");
       assert(!territorialCard.querySelector(".layer-remove, .layer-drag-handle") &&
         territorialCard.querySelector(".layer-card-title").textContent === "Inteligência territorial",
       "A análise territorial deve estar sempre presente e não pode ser removida.");
-      territorialRange.value = "45";
-      territorialRange.dispatchEvent(new Event("input", { bubbles: true }));
+      const fireClasses = territorialCard.querySelectorAll(".layer-sphere");
+      assert(fireClasses.length === 8 && fireClasses[0].textContent.includes("Menos de 6h"),
+        "A legenda de focos deve expor as oito faixas.");
+      fireClasses[0].click();
+      assert(fireClasses[0].getAttribute("aria-pressed") === "false" &&
+        !territorial.selected.fires.has("6h") && territorial.selected.fires.size === 7,
+      "Desligar uma faixa deve atualizar somente sua visibilidade.");
+      manager.setTerritorialMode("thermal");
+      assert(card("territorial").querySelectorAll(".layer-sphere").length === 2,
+        "A legenda térmica deve ter as classes ativa e inativa.");
+      card("territorial").querySelector('[data-category-id="active"]').click();
+      assert(!territorial.selected.thermal.has("active") && territorial.selected.thermal.has("inactive"),
+        "Deve ser possível ocultar somente anomalias térmicas ativas.");
+      manager.setTerritorialMode("anomaly");
+      assert(card("territorial").querySelectorAll(".layer-sphere").length === 6,
+        "A legenda de anomalia deve apresentar todas as classes de cor.");
+      card("territorial").querySelector('[data-category-id="#bb91d8"]').click();
+      assert(!territorial.selected.anomaly.has("#bb91d8"), "A classe sem média deve poder ser ocultada.");
+      manager.setTerritorialMode("fires");
+      assert(card("territorial").querySelector('[data-category-id="6h"]').getAttribute("aria-pressed") === "false",
+        "Alternar análises deve preservar a seleção de cada legenda.");
+      const updatedCard = card("territorial");
+      const updatedRange = updatedCard.querySelector("input");
+      const updatedVisibility = updatedCard.querySelector(".layer-visibility");
+      updatedRange.value = "45";
+      updatedRange.dispatchEvent(new Event("input", { bubbles: true }));
       assert(territorial.opacity === 0.45 && territorial.visible, "A opacidade deve esmaecer a análise territorial.");
-      territorialVisibility.click();
+      updatedVisibility.click();
       assert(!territorial.visible && territorial.opacity === 0.45, "Ocultar deve preservar a opacidade da análise.");
-      territorialVisibility.click();
+      updatedVisibility.click();
       assert(territorial.visible && territorial.opacity === 0.45, "Mostrar deve preservar a opacidade da análise.");
-      territorialRange.value = "0";
-      territorialRange.dispatchEvent(new Event("input", { bubbles: true }));
+      updatedRange.value = "0";
+      updatedRange.dispatchEvent(new Event("input", { bubbles: true }));
       assert(!territorial.visible && territorial.opacity === 0, "Opacidade zero deve ocultar a análise.");
-      territorialVisibility.click();
-      assert(territorial.visible && territorial.opacity === 0.45 && territorialRange.value === "45",
+      updatedVisibility.click();
+      assert(territorial.visible && territorial.opacity === 0.45 && updatedRange.value === "45",
         "Religar deve restaurar a última opacidade.");
       document.getElementById("layers-add").click();
       assert(!document.getElementById("layers-catalog").hidden, "O catálogo deve abrir.");

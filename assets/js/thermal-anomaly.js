@@ -82,6 +82,7 @@ export function initThermalAnomaly(map, L, territory) {
   let selectedCluster = null;
   let chart = null;
   let popupTimes = [];
+  let visibleCategories = new Set(["active", "inactive"]);
 
   function clearTrend(message = "Selecione uma anomalia no mapa para ver sua evolução.") {
     selectedCluster = null;
@@ -225,7 +226,8 @@ export function initThermalAnomaly(map, L, territory) {
     layer.clearLayers();
     popupTimes = [];
     const features = data.features.filter((feature) => territory.matchesSelection(feature.properties.areas));
-    if (selectedCluster !== null && !features.some((feature) => feature.properties.cluster_id === selectedCluster)) {
+    const mapFeatures = features.filter((feature) => visibleCategories.has(feature.properties.active ? "active" : "inactive"));
+    if (selectedCluster !== null && !mapFeatures.some((feature) => feature.properties.cluster_id === selectedCluster)) {
       clearTrend("A anomalia selecionada não está no recorte. Selecione outro ponto.");
     }
     total.textContent = formatNumber.format(features.filter((feature) => feature.properties.active).length);
@@ -233,7 +235,7 @@ export function initThermalAnomaly(map, L, territory) {
     if (data.history === undefined) countTrend.clear("Histórico horário indisponível; é necessário atualizar o processamento térmico.");
     else if (!validHistory(data.history, data.metadata.window_end_utc)) countTrend.clear("Histórico horário indisponível: dados inválidos.");
     else countTrend.setData(data.history, data.metadata.window_end_utc, (areas) => territory.matchesSelection(areas));
-    for (const feature of features.sort((a, b) => Number(a.properties.active) - Number(b.properties.active))) {
+    for (const feature of mapFeatures.sort((a, b) => Number(a.properties.active) - Number(b.properties.active))) {
       const p = feature.properties;
       const popup = document.createElement("div");
       popup.className = "fire-popup";
@@ -335,6 +337,10 @@ export function initThermalAnomaly(map, L, territory) {
     if (selected) showTrend(selected);
   });
   return {
+    setVisibleCategories(categories) {
+      visibleCategories = new Set(categories);
+      render();
+    },
     setVisible(value) {
       if (visible === value) return;
       visible = value;

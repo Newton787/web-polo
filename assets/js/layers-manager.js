@@ -1,6 +1,8 @@
 import { GOES_LAYERS, GoesTimelineController } from "./goes19-player.js?v=12";
 import { createSentinelLayer } from "./sentinel2-layer.js?v=3";
 import { formatDateTime, getTimeZone, onTimeZoneChange } from "./time-zone.js";
+import { FIRE_AGE_BANDS } from "./fire-age.js?v=2";
+import { ANOMALY_LEGEND } from "./grid.js?v=2";
 
 const layerDefinitions = [
   { id: "tis", name: "Terras indígenas", category: "vector", color: "#d99b53", path: "./data/live/limites_tis.geojson",
@@ -23,6 +25,14 @@ const ucSpheres = [
   { name: "Estadual", color: "#50a866" },
   { name: "Municipal", color: "#a2ca82" },
 ];
+const territorialLegends = {
+  fires: FIRE_AGE_BANDS.map(({ key, label }) => ({ id: key, name: label, color: `var(--fire-${key})` })),
+  anomaly: ANOMALY_LEGEND.map(({ color, label }) => ({ id: color, name: label, color })),
+  thermal: [
+    { id: "active", name: "Ativa na hora mais recente", color: "var(--brand-highlight)" },
+    { id: "inactive", name: "Sem detecção na hora mais recente", color: "#94a3b8" },
+  ],
+};
 
 export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   const panel = document.getElementById("layers-panel");
@@ -51,7 +61,10 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   let openBeforeSearch = null;
   const active = [];
   const territorial = { id: "territorial", name: "Inteligência territorial", color: "#ff5252", visible: true, opacity: 100, lastOpacity: 100,
-    description: "Visualização da análise selecionada no painel territorial: focos de calor, anomalia de focos ou anomalia térmica. Os limites de navegação e as estatísticas não são alterados." };
+    description: "Visualização da análise selecionada no painel territorial. Os filtros da legenda afetam apenas o mapa, sem alterar limites, contagens ou estatísticas." };
+  let territorialMode = "fires";
+  const territorialVisible = Object.fromEntries(Object.entries(territorialLegends).map(([mode, entries]) =>
+    [mode, new Set(entries.map((entry) => entry.id))]));
   const basemap = { id: "basemap", name: "Cartográfico escuro", color: "#20242a", visible: true, opacity: 100, lastOpacity: 100,
     description: "Mapa cartográfico escuro usado como fundo de referência. Sua visibilidade e opacidade podem ser ajustadas." };
   let dragged = null;
@@ -425,7 +438,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         swatch.append(statusText);
         entry.statusNode = swatch;
       } else {
-        if (entry.composite) swatch.classList.add("is-composite");
+        if (entry.composite || entry === territorial) swatch.classList.add("is-composite");
         else mark.style.backgroundColor = entry.color;
       }
       const visibility = iconButton(entry.visible ? "◉" : "○", `${entry.visible ? "Ocultar" : "Mostrar"} ${entry.name}`);
@@ -506,12 +519,12 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       const info = document.createElement("div");
       info.id = `layer-info-${entry.id}`;
       info.className = "layer-info";
-      info.hidden = entry.id !== "ucs" && !entry.infoOpen;
+      info.hidden = entry.id !== "ucs" && entry !== territorial && !entry.infoOpen;
       swatch.addEventListener("click", () => {
         entry.infoOpen = !entry.infoOpen;
         swatch.setAttribute("aria-expanded", String(entry.infoOpen));
         description.hidden = !entry.infoOpen;
-        info.hidden = entry.id !== "ucs" && !entry.infoOpen;
+        info.hidden = entry.id !== "ucs" && entry !== territorial && !entry.infoOpen;
       });
       if (entry.id === "ucs") {
         const spheres = document.createElement("div");
@@ -537,6 +550,33 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
           spheres.append(button);
         }
         info.append(spheres);
+      }
+      if (entry === territorial) {
+        const categories = document.createElement("div");
+        categories.className = "layer-spheres";
+        categories.setAttribute("role", "group");
+        categories.setAttribute("aria-label", "Classes da análise territorial exibidas no mapa");
+        for (const item of territorialLegends[territorialMode]) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "layer-sphere";
+          button.dataset.categoryId = item.id;
+          button.setAttribute("aria-pressed", String(territorialVisible[territorialMode].has(item.id)));
+          const mark = document.createElement("span");
+          mark.className = "layer-sphere-mark";
+          mark.style.setProperty("--sphere-color", item.color);
+          mark.setAttribute("aria-hidden", "true");
+          button.append(mark, document.createTextNode(item.name));
+          button.addEventListener("click", () => {
+            const selected = territorialVisible[territorialMode];
+            if (selected.has(item.id)) selected.delete(item.id);
+            else selected.add(item.id);
+            button.setAttribute("aria-pressed", String(selected.has(item.id)));
+            territorialLayer.setVisibleCategories(territorialMode, selected);
+          });
+          categories.append(button);
+        }
+        info.append(categories);
       }
       const description = document.createElement("div");
       description.id = `layer-description-${entry.id}`;
@@ -582,4 +622,12 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   renderCatalog();
   setStatus("");
   addButton.disabled = false;
+  return {
+    setTerritorialMode(mode) {
+      if (!territorialLegends[mode]) throw new Error("Legenda territorial inválida.");
+      if (territorialMode === mode) return;
+      territorialMode = mode;
+      renderList();
+    },
+  };
 }
