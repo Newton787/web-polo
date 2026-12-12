@@ -1,8 +1,5 @@
 <div align="center">
   <img src="./POLOAMAZONIA_LOGO.png" alt="Logotipo POLO Amazônia" width="720">
-  <p>
-    <img src="./POLOAMAZONIA_ICON.png" alt="Símbolo do POLO Amazônia" width="88">
-  </p>
   <p><strong>Plataforma WebGIS para acompanhar focos de calor e outros dados de observação da Amazônia Legal.</strong></p>
   <p><a href="https://newton787.github.io/polo-amazonia/">Acessar o POLO Amazônia</a></p>
 </div>
