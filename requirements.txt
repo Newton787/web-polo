@@ -6,4 +6,5 @@ netCDF4>=1.7,<2
 pandas>=2.2,<4
 pyogrio>=0.7
 pyproj>=3.6,<4
+rasterio>=1.4,<2
 shapely>=2.0,<3

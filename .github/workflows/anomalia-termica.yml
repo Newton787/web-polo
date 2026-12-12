@@ -66,11 +66,14 @@ jobs:
       - name: Restaurar previsão de vento
         uses: actions/cache@v4
         with:
-          path: data/cache/vento.json
-          key: ${{ runner.os }}-vento-v2-${{ steps.vento-hora.outputs.hora }}
+          path: |
+            data/cache/vento.json
+            data/cache/vento_850.json
+          key: ${{ runner.os }}-vento-v3-${{ steps.vento-hora.outputs.hora }}
+          restore-keys: ${{ runner.os }}-vento-v3-
       - name: Atualizar previsão de vento
         continue-on-error: true
-        run: python scripts/etl_vento.py --output _site/data/live/vento.json --cache data/cache/vento.json
+        run: python scripts/etl_vento.py --output _site/data/live/vento.json --cache data/cache/vento.json --cache-850 data/cache/vento_850.json
       - name: Salvar histórico incremental GOES-19
         if: ${{ always() && !cancelled() && hashFiles('data/cache/noaa-thermal-v2.sqlite') != '' }}
         uses: actions/cache/save@v4

@@ -1,16 +1,37 @@
 import { DISTRIBUTION_LEGEND, hexAt, hexCenter, hexVertices } from "./grid.js?v=3";
 import { prioritizeHexClicks } from "./anomaly-interaction.js";
-import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=51";
+import { AMAZONIA_BOUNDS, initOperationalFires } from "./operational-fires.js?v=54";
 import { initThermalAnomaly } from "./thermal-anomaly.js?v=27";
 import { formatDateTime, getTimeZone, initTimeZone, onTimeZoneChange, wallTimeToInstant } from "./time-zone.js";
-import { initLayersManager } from "./layers-manager.js?v=45";
-import { SOUTH_AMERICA_BOUNDS } from "./wind-layer.js?v=3";
+import { initLayersManager } from "./layers-manager.js?v=55";
+import { SOUTH_AMERICA_BOUNDS } from "./wind-layer.js?v=4";
+import { initLocationControl } from "./location-control.js?v=1";
+import { initGeoPdfExport } from "./geopdf.js?v=4";
+import { initPriorityAreas } from "./priority-areas.js?v=15";
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const signed = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
 const buttons = [...document.querySelectorAll("[data-days]")];
 let activeRequest;
+let dismissedMapHint = null;
+let tileWarningDismissed = false;
+
+document.querySelectorAll(".map-alert-close").forEach((button) => {
+  button.addEventListener("click", () => {
+    const status = button.previousElementSibling;
+    if (status.id === "map-hint") dismissedMapHint = status.textContent;
+    if (status.id === "tile-status") tileWarningDismissed = true;
+    status.hidden = true;
+  });
+});
+
+function showMapHint(message) {
+  const hint = $("map-hint");
+  if (message !== dismissedMapHint) dismissedMapHint = null;
+  hint.textContent = message;
+  hint.hidden = message === dismissedMapHint;
+}
 
 const creatorDialog = $("creator-dialog");
 $("creator-open").addEventListener("click", () => creatorDialog.showModal());
@@ -413,9 +434,10 @@ function init() {
     const tiles = L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${layer}/MapServer/tile/{z}/{y}/{x}`, {
       maxNativeZoom: 15,
       maxZoom: 18,
+      crossOrigin: "anonymous",
       attribution: basemapAttribution,
     });
-    tiles.on("tileerror", () => { $("tile-status").hidden = false; });
+    tiles.on("tileerror", () => { if (!tileWarningDismissed) $("tile-status").hidden = false; });
     tiles.addTo(map);
     basemapLayers.push(tiles);
   }
@@ -428,8 +450,13 @@ function init() {
     map.panInsideBounds(SOUTH_AMERICA_BOUNDS, { animate: false });
   }
   updateNavigationLimits();
+  initLocationControl(map, L, $("locate-user"), $("location-status"), SOUTH_AMERICA_BOUNDS);
+  initGeoPdfExport(map, $("export-geopdf"), $("geopdf-status"));
   const fires = initOperationalFires(map, L);
   const thermal = initThermalAnomaly(map, L, fires);
+  const priority = initPriorityAreas(map, L, fires, () => {
+    if (layersMobile.matches && mobileLayersOpen) finishMobileTransition(false);
+  });
   const mapArea = document.querySelector(".map-area");
   let scrollFrame;
   const updateMapHeight = () => {
@@ -475,6 +502,7 @@ function init() {
       if (this.frame) cancelAnimationFrame(this.frame);
       this.canvas.remove();
       $("map-hint").hidden = true;
+      dismissedMapHint = null;
     },
     setEntries(entries, failed = false, blocked = false) {
       this.entries = entries;
@@ -502,18 +530,15 @@ function init() {
         return;
       }
       if (this.blocked) {
-        hint.textContent = "Sem veredito: células não exibidas por qualidade ou base insuficiente.";
-        hint.hidden = false;
+        showMapHint("Sem veredito: células não exibidas por qualidade ou base insuficiente.");
         return;
       }
       if (!this.entries) {
-        hint.textContent = this.failed ? "Dados de anomalia indisponíveis." : "Aguardando dados de anomalia.";
-        hint.hidden = false;
+        showMapHint(this.failed ? "Dados de anomalia indisponíveis." : "Aguardando dados de anomalia.");
         return;
       }
       if (this.map.getZoom() < 6) {
-        hint.textContent = "Aproxime o mapa para visualizar as células.";
-        hint.hidden = false;
+        showMapHint("Aproxime o mapa para visualizar as células.");
         return;
       }
       const bounds = this.map.getBounds();
@@ -549,8 +574,7 @@ function init() {
         drawn += 1;
       }
       if (drawn === 0) {
-        hint.textContent = "Nenhuma célula visível nesta área e período.";
-        hint.hidden = false;
+        showMapHint("Nenhuma célula visível nesta área e período.");
       } else {
         hint.hidden = true;
       }
@@ -559,7 +583,7 @@ function init() {
   const hexLayer = new HexLayer();
   function applyAnalysisAppearance() {
     const shown = analysisVisible && analysisOpacity > 0;
-    for (const pane of [map.getPane("firePane"), anomalyPane, map.getPane("thermalPane")]) {
+    for (const pane of [map.getPane("firePane"), anomalyPane, map.getPane("thermalPane"), map.getPane("priorityPane")]) {
       pane.style.opacity = String(analysisOpacity);
       pane.style.visibility = shown ? "" : "hidden";
     }
@@ -573,6 +597,7 @@ function init() {
     setVisibleCategories(mode, categories) {
       if (mode === "fires") fires.setVisibleBands(categories);
       else if (mode === "thermal") thermal.setVisibleCategories(categories);
+      else if (mode === "priority") priority.setCategoryVisible(categories.has("priority"));
       else if (mode === "anomaly") {
         visibleAnomalyColors = new Set(categories);
         if (selectedHex) {
@@ -862,31 +887,37 @@ function init() {
   }
   for (const button of buttons) button.addEventListener("click", () => loadPeriod(Number(button.dataset.days)));
   let anomalyLoaded = false;
-  for (const mode of ["fires", "anomaly", "thermal"]) {
+  for (const mode of ["fires", "anomaly", "thermal", "priority"]) {
     $(`mode-${mode}`).addEventListener("click", () => {
       const anomaly = mode === "anomaly";
       const thermalMode = mode === "thermal";
+      const priorityMode = mode === "priority";
       $("fire-panel").hidden = mode !== "fires";
       $("anomaly-panel").hidden = !anomaly;
       $("thermal-panel").hidden = !thermalMode;
+      $("priority-panel").hidden = !priorityMode;
       const statistics = $("territory-statistics");
       if (thermalMode) $("thermal-panel").insertBefore(statistics, $("thermal-count-section"));
       else if (anomaly) $("anomaly-panel").insertBefore(statistics, $("distribution-territory-heading").closest("section"));
+      else if (priorityMode) $("priority-panel").insertBefore(statistics, $("priority-list-heading").closest("section"));
       else $("fire-panel").insertBefore(statistics, $("trend-heading").closest("section"));
       $("thermal-territory-legend").hidden = !thermalMode;
       $("thermal-territory-info").hidden = !thermalMode;
       $("fire-territory-info").hidden = mode !== "fires";
       $("distribution-territory-info").hidden = !anomaly;
+      $("priority-territory-info").hidden = !priorityMode;
       $("fire-map-legend").hidden = mode !== "fires";
       $("anomaly-map-legend").hidden = !anomaly;
       $("thermal-map-legend").hidden = !thermalMode;
-      for (const name of ["fires", "anomaly", "thermal"]) {
+      $("priority-map-legend").hidden = !priorityMode;
+      for (const name of ["fires", "anomaly", "thermal", "priority"]) {
         const active = name === mode;
         $(`mode-${name}`).classList.toggle("active", active);
         $(`mode-${name}`).setAttribute("aria-pressed", String(active));
       }
       fires.setMode(mode);
       thermal.setVisible(thermalMode);
+      priority.setVisible(priorityMode);
       layersManager.setTerritorialMode(mode);
       if (anomaly) {
         hexLayer.addTo(map);

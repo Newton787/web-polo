@@ -3,9 +3,29 @@ import { createSentinelLayer } from "./sentinel2-layer.js?v=3";
 import { formatDateTime, getTimeZone, onTimeZoneChange } from "./time-zone.js";
 import { FIRE_AGE_BANDS } from "./fire-age.js?v=2";
 import { DISTRIBUTION_LEGEND } from "./grid.js?v=3";
-import { createWindLayer, fetchWindForecast, WIND_LEGEND } from "./wind-layer.js?v=3";
+import { createWindLayer, fetchWindForecast, WIND_LEGEND } from "./wind-layer.js?v=4";
+import { dailyCenterTile, dailyTileUrl, latestDailyAtCenter, latestDailyDate } from "./gibs-daily.js?v=2";
 
-const layerDefinitions = [
+const OSM_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (openstreetmap.org/copyright)';
+const dailyProducts = [
+  { id: "modis-aqua", name: "MODIS · Aqua", layerId: "MODIS_Aqua_CorrectedReflectance_TrueColor" },
+  { id: "viirs-noaa20", name: "VIIRS · NOAA-20", layerId: "VIIRS_NOAA20_CorrectedReflectance_TrueColor" },
+  { id: "viirs-noaa21", name: "VIIRS · NOAA-21", layerId: "VIIRS_NOAA21_CorrectedReflectance_TrueColor" },
+];
+const dailyIds = dailyProducts.map((item) => item.layerId);
+export const layerDefinitions = [
+  { id: "esri-imagery", name: "Esri · Imagem de satélite", category: "basemaps", color: "#77a879", raster: true,
+    tileServices: [{ path: "World_Imagery", attribution: "Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community" }],
+    description: "Imagem de satélite e fotografias aéreas Esri World Imagery. A data e a resolução variam conforme o local; não representa necessariamente condições atuais." },
+  { id: "esri-streets", name: "Esri · Mapa de ruas", category: "basemaps", color: "#d9b680", raster: true,
+    tileServices: [{ path: "World_Street_Map", attribution: `Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, ${OSM_CREDIT}, and the GIS User Community` }],
+    description: "Mapa de ruas Esri World Street Map, com estradas, localidades e outros elementos de referência. A cobertura e o nível de detalhe variam conforme o local." },
+  { id: "esri-reference", name: "Esri · Vias e rótulos", category: "basemaps", color: "#e5d6a5", raster: true,
+    tileServices: [
+      { path: "Reference/World_Transportation", attribution: `Esri, HERE, Garmin, ${OSM_CREDIT}` },
+      { path: "Reference/World_Boundaries_and_Places", attribution: `Esri, HERE, Garmin, ${OSM_CREDIT}, and the GIS User Community` },
+    ],
+    description: "Sobreposição transparente de vias, limites e nomes da Esri. Adicione sobre a imagem de satélite e ajuste a ordem das camadas se necessário." },
   { id: "tis", name: "Terras indígenas", category: "vector", color: "#d99b53", path: "./data/live/limites_tis.geojson",
     description: "Limites de terras indígenas exibidos como referência cartográfica, sem alterar recortes ou estatísticas." },
   { id: "ucs", name: "Unidades de conservação", category: "vector", color: "#65b783", composite: true, path: "./data/live/limites_ucs.geojson",
@@ -14,30 +34,36 @@ const layerDefinitions = [
     description: "Limites municipais exibidos como referência cartográfica, sem alterar recortes ou estatísticas." },
   { id: "sentinel2", name: "Sentinel-2 · imagem recente", category: "satellite", color: "#629f76", raster: true, sentinel: true,
     description: "Cor natural Sentinel-2 L2A, 10 m, com a cena mais recente por quadrícula nos últimos 90 dias e até 20% de nuvens por cena. O limite é calculado para a cena inteira e não garante céu limpo no centro; pode haver lacunas. Independente do player temporal; disponível até a escala aproximada de 1:1.500.000 (96 dpi)." },
-  { id: "vento", name: "Vento a 10 m", category: "weather", color: "#62bad1", raster: true, wind: true,
-    description: "Previsão modelada de vento a 10 m acima do solo, GFS/NOAA via PacIOOS, para a América do Sul e entorno. Grade nativa de 0,5°, amostrada a 1°, com intervalos de 3 horas. As partículas ilustram a direção e a velocidade relativa, não trajetórias reais de fumaça." },
+  ...dailyProducts.map((item) => ({ ...item, category: "satellite", color: "#629f76", raster: true, daily: true,
+    description: "Refletância corrigida em cores naturais, resolução aproximada de 250 m, NASA GIBS. Busca imagem no centro do mapa na data global mais recente e nos sete dias anteriores. A verificação estima cobertura por pixels não pretos e pode falhar em áreas naturalmente escuras. Outras áreas podem ter lacunas ou nuvens. Não é uma imagem em tempo real; independente do player GOES." })),
+  { id: "vento", name: "Vento a 10 m", category: "weather", color: "#62bad1", raster: true, wind: "10m",
+    description: "Previsão de vento a 10 m acima do solo, GFS/NOAA, para a América do Sul e entorno. Grade publicada de 0,25°, amostrada a 1°, a cada 3 horas. As partículas não representam trajetórias de fumaça nem previsão de propagação do fogo." },
+  { id: "vento-850", name: "Vento em 850 hPa", category: "weather", color: "#62bad1", raster: true, wind: "850hpa",
+    description: "Previsão de vento GFS/NOAA em 850 hPa, aproximadamente 1,5 km acima do nível do mar; a altura varia com a pressão e o terreno. Grade publicada de 0,25°, amostrada a 1°, a cada 3 horas. As partículas não representam trajetórias reais de fumaça." },
   ...GOES_LAYERS.map((entry) => ({ ...entry, category: entry.id === "goes19-band13" ? "weather" : "nrt" })),
 ];
 const catalogCategories = [
+  { id: "basemaps", name: "Bases cartográficas" },
   { id: "vector", name: "Vetoriais" },
   { id: "nrt", name: "Imagens NRT" },
   { id: "weather", name: "Meteorologia" },
   { id: "satellite", name: "Imagens de satélite" },
 ];
 const catalogIllustrations = {
+  "esri-imagery": '<svg viewBox="0 0 100 60" aria-hidden="true"><rect x="2" y="2" width="96" height="56" rx="4" fill="#294936" stroke="none"/><path d="M4 48 27 16 42 27 58 8 96 37 96 57H4Z" fill="#5b7650" stroke="none"/><path d="M3 19C26 22 38 53 62 47S85 20 97 23" stroke="#88b9c3" stroke-width="5"/></svg>',
+  "esri-streets": '<svg viewBox="0 0 100 60" aria-hidden="true"><rect x="2" y="2" width="96" height="56" rx="4" fill="#ddd7c3" stroke="none"/><path d="M0 39 100 13M20 0l38 60M3 12l83 48M72 0 37 60" stroke="#fff9e6" stroke-width="5"/><path d="M0 39 100 13M20 0l38 60" stroke="#cead79" stroke-width="1"/></svg>',
+  "esri-reference": '<svg viewBox="0 0 100 60" aria-hidden="true"><rect x="2" y="2" width="96" height="56" rx="4" fill="#344c3e" stroke="none"/><path d="M0 42 100 13M16 0l40 60M4 15l78 45" stroke="#f4d899" stroke-width="2"/><path d="M20 19h12M60 30h18M42 45h10" stroke="#fff" stroke-width="3"/></svg>',
   vector: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="M5 42 21 18 40 23 54 8 77 17 95 39 82 53 60 47 44 55 27 43Z M21 18l6 25m13-20 4 32m10-47 6 39m17-30-5 32" /></svg>',
   nrt: '<svg viewBox="0 0 100 60" aria-hidden="true"><circle cx="50" cy="30" r="20" /><path d="M30 30h40M50 10c-12 11-12 29 0 40M50 10c12 11 12 29 0 40M10 46c20-17 60-30 80-31" /></svg>',
   weather: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="M10 22h48c12 0 12-15 2-15-6 0-9 4-9 8M7 31h72c14 0 14-16 2-16-6 0-9 4-9 7M14 40h45c11 0 11 13 1 13-6 0-8-4-8-7" /></svg>',
   satellite: '<svg viewBox="0 0 100 60" aria-hidden="true"><path d="m18 45 21-25 16 15 13-13 15 23H18Zm29-26 8 8m-15 14 8-8m19-20 6-5m-2 12 8-2" /><circle cx="28" cy="17" r="5" /></svg>',
 };
 const catalogThumbnails = {
+  ...Object.fromEntries(layerDefinitions.filter((entry) => entry.id !== "sentinel2")
+    .map((entry) => [entry.id, new URL(`../img/catalog-${entry.id}.png`, import.meta.url).href])),
   sentinel2: new URL("../img/sentinel2-thumbnail.jpg", import.meta.url).href,
-  vento: new URL("../img/vento-thumbnail.jpg", import.meta.url).href,
-  "goes19-geocolor": new URL("../img/goes19-geocolor.jpg", import.meta.url).href,
-  "goes19-firetemp": new URL("../img/goes19-firetemp.jpg", import.meta.url).href,
-  "goes19-band13": new URL("../img/goes19-band13.jpg", import.meta.url).href,
 };
-const ucSpheres = [
+export const ucSpheres = [
   { name: "Federal", color: "#65b783" },
   { name: "Estadual", color: "#50a866" },
   { name: "Municipal", color: "#a2ca82" },
@@ -49,6 +75,9 @@ const territorialLegends = {
     { id: "active", name: "Ativa na hora mais recente", color: "var(--brand-highlight)" },
     { id: "inactive", name: "Sem detecção na hora mais recente", color: "#94a3b8" },
   ],
+  priority: [
+    { id: "priority", name: "Perímetro de atenção", color: "#d89047" },
+  ],
 };
 
 export function initLayersManager(map, L, basemapLayers, territorialLayer) {
@@ -56,6 +85,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   const addButton = document.getElementById("layers-add");
   const catalog = document.getElementById("layers-catalog");
   const closeButton = document.getElementById("layers-catalog-close");
+  const mobileLayout = window.matchMedia("(max-width: 800px)");
   const search = document.getElementById("layers-search");
   const catalogItems = document.getElementById("layers-catalog-items");
   const emptySearch = document.getElementById("layers-search-empty");
@@ -87,13 +117,91 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   let territorialMode = "fires";
   const territorialVisible = Object.fromEntries(Object.entries(territorialLegends).map(([mode, entries]) =>
     [mode, new Set(entries.map((entry) => entry.id))]));
+  const fireLegendButtons = territorialMapLegends.querySelectorAll(".fire-legend [data-fire-band]");
+  const priorityLegendButton = document.getElementById("priority-legend-toggle");
+  function toggleTerritorialCategory(mode, id) {
+    const selected = territorialVisible[mode];
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    const pressed = String(selected.has(id));
+    if (mode === "fires") {
+      for (const button of fireLegendButtons) {
+        if (button.dataset.fireBand === id) button.setAttribute("aria-pressed", pressed);
+      }
+    }
+    if (mode === "priority" && priorityLegendButton) priorityLegendButton.setAttribute("aria-pressed", pressed);
+    if (territorialMode === mode) {
+      for (const button of list.querySelectorAll(".layer-card[data-layer-id=\"territorial\"] [data-category-id]")) {
+        if (button.dataset.categoryId === id) button.setAttribute("aria-pressed", pressed);
+      }
+    }
+    territorialLayer.setVisibleCategories(mode, selected);
+  }
+  for (const button of fireLegendButtons) {
+    button.addEventListener("click", () => toggleTerritorialCategory("fires", button.dataset.fireBand));
+  }
+  if (priorityLegendButton) priorityLegendButton.addEventListener("click", () => toggleTerritorialCategory("priority", "priority"));
   const basemap = { id: "basemap", name: "Cartográfico escuro", color: "#20242a", visible: true, opacity: 100, lastOpacity: 100,
     description: "Mapa cartográfico escuro usado como fundo de referência. Sua visibilidade e opacidade podem ser ajustadas." };
   let dragged = null;
   let goes = null;
   let selectedLegend = territorial.id;
   const sentinel = definitions.find((entry) => entry.sentinel);
-  const wind = definitions.find((entry) => entry.wind);
+  const windEntries = definitions.filter((entry) => entry.wind);
+  let dailyRefresh = null;
+
+  function renderDailyStatus(entry) {
+    if (entry.dailyStatusNode) entry.dailyStatusNode.textContent = entry.dailyStatus || "Consultando NASA GIBS…";
+  }
+
+  function cancelDaily(entry) {
+    entry.dailyRequest?.abort();
+    entry.dailyRequest = null;
+  }
+
+  async function findDaily(entry, center, signal) {
+    const globalDate = await latestDailyDate(entry.layerId, dailyIds);
+    const date = await latestDailyAtCenter(entry.layerId, globalDate, center, signal);
+    if (!date) throw new Error("Nenhuma imagem detectada no centro na data mais recente ou nos sete dias anteriores.");
+    return date;
+  }
+
+  function dailyStatus(date) {
+    return `Data NASA no centro: ${date.split("-").reverse().join("/")} (UTC). Cobertura estimada por pixels; outras áreas podem ter lacunas.`;
+  }
+
+  async function refreshDaily(entry) {
+    cancelDaily(entry);
+    const controller = new AbortController();
+    entry.dailyRequest = controller;
+    const center = dailyCenterTile(map);
+    entry.dailyStatus = "Verificando imagem NASA no centro; a data anterior pode não cobrir este ponto.";
+    renderDailyStatus(entry);
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const date = await findDaily(entry, center, controller.signal);
+      if (entry.dailyRequest !== controller || !active.includes(entry) || !entry.visible) return;
+      if (date !== entry.dailyDate) {
+        entry.dailyDate = date;
+        entry.tiles[0].setUrl(dailyTileUrl(entry.layerId, date));
+      }
+      entry.layer.addLayer(entry.tiles[0]);
+      entry.dailyStatus = dailyStatus(date);
+      renderDailyStatus(entry);
+    } catch (error) {
+      if (entry.dailyRequest !== controller || !active.includes(entry) || !entry.visible) return;
+      console.error(`Erro ao atualizar ${entry.name}:`, error);
+      entry.layer.removeLayer(entry.tiles[0]);
+      entry.dailyStatus = controller.signal.aborted
+        ? "Tempo esgotado ao verificar imagem NASA no centro."
+        : `Imagem indisponível no centro: ${error.message}`;
+      renderDailyStatus(entry);
+      setStatus(`${entry.name}: ${entry.dailyStatus}`, true);
+    } finally {
+      clearTimeout(timeout);
+      if (entry.dailyRequest === controller) entry.dailyRequest = null;
+    }
+  }
 
   function renderMapLegends(focus = false) {
     const entries = [territorial, ...active];
@@ -142,7 +250,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       heading.className = "map-layer-legend-heading";
       const title = document.createElement("span");
       title.textContent = existing?.querySelector("strong")?.textContent ||
-        (selected.wind ? "Velocidade do vento a 10 m · m/s" : selected.name);
+        (selected.wind ? `Velocidade do ${selected.name.toLocaleLowerCase("pt-BR")} · m/s` : selected.name);
       const hint = document.createElement("span");
       hint.className = "map-layer-legend-hint";
       hint.setAttribute("aria-hidden", "true");
@@ -229,19 +337,24 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     }
   }
   onTimeZoneChange(renderSentinelCenter);
-  onTimeZoneChange(renderWindControls);
+  onTimeZoneChange(() => windEntries.forEach(renderWindControls));
 
-  function renderWindControls() {
-    if (!wind.controls || !wind.layer) return;
-    const { forecast, index } = wind.layer;
-    wind.controls.range.max = String(forecast.frames.length - 1);
-    wind.controls.range.value = String(index);
-    wind.controls.time.textContent = `Válido em ${formatDateTime(forecast.frames[index].time)} (${getTimeZone()}).`;
-    wind.controls.range.setAttribute("aria-valuetext", wind.controls.time.textContent);
-    const warning = wind.warning || (Date.now() - forecast.fetchedAt > 2 * 60 * 60 * 1000
-      ? "Previsão sem atualização há mais de 2 horas." : "");
-    wind.controls.warning.textContent = warning;
-    wind.controls.warning.hidden = !warning;
+  function renderWindControls(entry) {
+    if (!entry.controls || !entry.layer) return;
+    const { forecast, index } = entry.layer;
+    entry.controls.range.max = String(forecast.frames.length - 1);
+    entry.controls.range.value = String(index);
+    entry.controls.time.textContent = `Válido em ${formatDateTime(forecast.frames[index].time)} (${getTimeZone()}).`;
+    entry.controls.range.setAttribute("aria-valuetext", entry.controls.time.textContent);
+    entry.controls.cycle.textContent = forecast.runAt == null
+      ? `Arquivo gerado em ${formatDateTime(forecast.fetchedAt)} (${getTimeZone()}); ciclo não informado.`
+      : `Ciclo GFS: ${formatDateTime(forecast.runAt)} (${getTimeZone()}).`;
+    const warning = entry.warning || forecast.warning || (Date.now() - forecast.fetchedAt > 2 * 60 * 60 * 1000
+      ? "Previsão sem atualização há mais de 2 horas."
+      : forecast.runAt != null && Date.now() - forecast.runAt > 12 * 60 * 60 * 1000
+        ? "O ciclo GFS tem mais de 12 horas." : "");
+    entry.controls.warning.textContent = warning;
+    entry.controls.warning.hidden = !warning;
   }
 
   function setStatus(message, error = false) {
@@ -255,11 +368,31 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
   }
 
+  const mapArea = document.querySelector(".map-area");
+  const catalogMapObserver = new ResizeObserver(updateMobileCatalogPosition);
+
+  function updateMobileCatalogPosition() {
+    catalog.style.setProperty("--catalog-top", `${Math.max(0, mapArea.getBoundingClientRect().bottom)}px`);
+  }
+
   function setCatalogOpen(open, returnFocus = true) {
+    if (open && mobileLayout.matches) {
+      document.body.append(catalog);
+      updateMobileCatalogPosition();
+      catalogMapObserver.observe(mapArea);
+      window.addEventListener("scroll", updateMobileCatalogPosition, { passive: true });
+      window.addEventListener("resize", updateMobileCatalogPosition);
+    } else if (!open) {
+      catalogMapObserver.disconnect();
+      window.removeEventListener("scroll", updateMobileCatalogPosition);
+      window.removeEventListener("resize", updateMobileCatalogPosition);
+      catalog.style.removeProperty("--catalog-top");
+      if (catalog.parentElement !== panel) panel.append(catalog);
+    }
     catalog.hidden = !open;
     panel.classList.toggle("catalog-open", open);
     addButton.setAttribute("aria-expanded", String(open));
-    if (open && window.matchMedia("(max-width: 800px)").matches) closeButton.focus({ preventScroll: true });
+    if (open && mobileLayout.matches) closeButton.focus({ preventScroll: true });
     else if (open) search.focus();
     else if (returnFocus) addButton.focus();
   }
@@ -280,6 +413,8 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       territorialLayer.setOpacity(opacity);
     } else if (entry === basemap) {
       for (const layer of basemapLayers) layer.setOpacity(opacity);
+    } else if (entry.tileServices || entry.daily) {
+      for (const tile of entry.tiles) tile.setOpacity(opacity);
     } else if (entry.sentinel || entry.wind) {
       entry.layer.setOpacity(opacity);
     } else if (entry.raster) {
@@ -312,6 +447,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
   }
 
   function renderCatalog() {
+    const focusedId = document.activeElement.closest(".layers-catalog-item")?.dataset.layerId;
     const query = normalized(search.value.trim());
     if (query && !openBeforeSearch) {
       openBeforeSearch = categories.map((category) => category.details.open);
@@ -334,7 +470,8 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         button.dataset.layerId = entry.id;
         if (entry.description) button.title = entry.description;
         const added = active.includes(entry);
-        button.disabled = added || Boolean(entry.loading);
+        button.disabled = Boolean(entry.loading);
+        button.setAttribute("aria-pressed", String(added));
         const preview = document.createElement("span");
         preview.className = `layers-catalog-preview is-${category.id}`;
         preview.style.setProperty("--catalog-accent", entry.color);
@@ -345,26 +482,58 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
           image.alt = "";
           preview.append(image);
         } else {
-          preview.innerHTML = catalogIllustrations[category.id];
+          preview.innerHTML = catalogIllustrations[entry.id] || catalogIllustrations[category.id];
         }
         const name = document.createElement("span");
         name.className = "layers-catalog-name";
         name.textContent = entry.name;
         const type = document.createElement("span");
         type.className = "layers-catalog-type";
-        type.textContent = entry.temporal ? "GOES-East · temporal" : entry.sentinel ? "Sentinel-2 · cena recente" : entry.wind ? "GFS · previsão" : "Limites territoriais";
+        type.textContent = entry.tileServices ? "Esri · base cartográfica" : entry.temporal ? "GOES-East · temporal" : entry.sentinel ? "Sentinel-2 · cena recente" : entry.daily ? "NASA GIBS · imagem diária" : entry.wind ? "GFS · previsão" : "Limites territoriais";
         const state = document.createElement("span");
         state.className = "layers-catalog-state";
-        state.textContent = added ? "Adicionada" : entry.loading ? "Carregando…" : "Adicionar";
+        state.textContent = added ? "Adicionada · Remover" : entry.loading ? "Carregando…" : "Adicionar";
         button.append(preview, name, type, state);
         button.addEventListener("click", () => {
-          closeButton.focus({ preventScroll: true });
-          addLayer(entry);
+          if (active.includes(entry)) {
+            removeLayer(entry);
+          } else {
+            const restoreFocus = document.activeElement === button;
+            addLayer(entry).then(() => {
+              if (restoreFocus && !catalog.hidden && document.activeElement === closeButton) {
+                category.items.querySelector(`[data-layer-id="${entry.id}"]`)?.focus({ preventScroll: true });
+              }
+            });
+          }
         });
         category.items.append(button);
       }
     }
     emptySearch.hidden = matches !== 0;
+    if (focusedId) {
+      const focusedItem = catalogItems.querySelector(`[data-layer-id="${focusedId}"]`);
+      if (focusedItem && !focusedItem.disabled) focusedItem.focus({ preventScroll: true });
+      else closeButton.focus({ preventScroll: true });
+    }
+  }
+
+  function removeLayer(entry) {
+    if (entry.temporal) {
+      goes.remove(entry);
+      if (!active.some((item) => item !== entry && item.temporal)) goes = null;
+    }
+    map.removeLayer(entry.layer);
+    if (entry.daily) cancelDaily(entry);
+    if (entry.wind) entry.layer = null;
+    active.splice(active.indexOf(entry), 1);
+    if (entry.daily && !active.some((item) => item.daily)) {
+      clearInterval(dailyRefresh);
+      dailyRefresh = null;
+    }
+    applyOrder();
+    setStatus(`Camada ${entry.name} removida.`);
+    renderList();
+    renderCatalog();
   }
 
   async function addLayer(entry) {
@@ -373,17 +542,49 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     setStatus(`Carregando ${entry.name.toLocaleLowerCase("pt-BR")}…`);
     renderCatalog();
     try {
+      let dailyDate = null;
+      let dailyCenter = null;
+      if (entry.daily) {
+        dailyCenter = dailyCenterTile(map);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+          dailyDate = await findDaily(entry, dailyCenter, controller.signal);
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
       if (!entry.layer) {
         if (entry.raster) {
-          const windForecast = entry.wind ? await fetchWindForecast() : null;
-          const pane = map.createPane(`reference-${entry.id}`);
+          const windForecast = entry.wind ? await fetchWindForecast(Date.now(), undefined, entry.wind) : null;
+          if (entry.wind) entry.warning = windForecast.warning;
+          const pane = entry.pane || map.createPane(`reference-${entry.id}`);
           pane.style.pointerEvents = "none";
           entry.pane = pane;
-          entry.layer = entry.wind
+          if (entry.daily) {
+            entry.dailyDate = dailyDate;
+            const tile = L.tileLayer(dailyTileUrl(entry.layerId, dailyDate), {
+              pane: `reference-${entry.id}`, maxNativeZoom: 9, maxZoom: 18,
+              crossOrigin: "anonymous", attribution: '<a href="https://earthdata.nasa.gov/gibs">NASA EOSDIS GIBS</a>',
+            });
+            tile.on("tileerror", () => setStatus(`Não foi possível carregar blocos de ${entry.name}. Verifique a conexão.`, true));
+            entry.tiles = [tile];
+            entry.layer = L.layerGroup(entry.tiles);
+          } else if (entry.tileServices) {
+            entry.tiles = entry.tileServices.map(({ path, attribution }) => {
+              const tile = L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`, {
+                pane: `reference-${entry.id}`, maxNativeZoom: 18, maxZoom: 18,
+                crossOrigin: "anonymous", attribution,
+              });
+              tile.on("tileerror", () => setStatus(`Não foi possível carregar blocos de ${entry.name}. Verifique a conexão.`, true));
+              return tile;
+            });
+            entry.layer = L.layerGroup(entry.tiles);
+          } else entry.layer = entry.wind
             ? createWindLayer(L, pane, windForecast, (warning) => {
               entry.warning = warning;
-              renderWindControls();
-            })
+              renderWindControls(entry);
+            }, entry.wind)
             : entry.sentinel
             ? createSentinelLayer(L, map, `reference-${entry.id}`, document.getElementById("sentinel-map-status"), (state) => {
               entry.centerState = state;
@@ -438,6 +639,18 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
       entry.layer.addTo(map);
       active.unshift(entry);
       applyOrder();
+      if (entry.daily) {
+        if (dailyDate !== entry.dailyDate) {
+          entry.dailyDate = dailyDate;
+          entry.tiles[0].setUrl(dailyTileUrl(entry.layerId, dailyDate));
+        }
+        entry.layer.addLayer(entry.tiles[0]);
+        entry.dailyStatus = dailyStatus(dailyDate);
+        if (!dailyRefresh) dailyRefresh = setInterval(() => {
+          active.filter((item) => item.daily && item.visible).forEach(refreshDaily);
+        }, 30 * 60 * 1000);
+        if (JSON.stringify(dailyCenter) !== JSON.stringify(dailyCenterTile(map))) refreshDaily(entry);
+      }
       if (entry.temporal) {
         if (!goes) {
           goes = new GoesTimelineController(L, map, { clock: document.getElementById("goes-map-clock") });
@@ -638,6 +851,10 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
             }
           }
           if (entry.temporal) goes.add(entry);
+          if (entry.daily) {
+            if (visible) refreshDaily(entry);
+            else cancelDaily(entry);
+          }
         }
         visibility.textContent = entry.visible ? "◉" : "○";
         const label = `${entry.visible ? "Ocultar" : "Mostrar"} ${entry.name}`;
@@ -683,21 +900,20 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         const remove = iconButton("×", `Remover ${entry.name}`);
         remove.classList.add("layer-remove");
         remove.addEventListener("click", () => {
-          if (entry.temporal) {
-            goes.remove(entry);
-            if (!active.some((item) => item !== entry && item.temporal)) goes = null;
-          }
-          map.removeLayer(entry.layer);
-          active.splice(active.indexOf(entry), 1);
-          applyOrder();
-          setStatus(`Camada ${entry.name} removida.`);
-          renderList();
-          renderCatalog();
+          removeLayer(entry);
           addButton.focus();
         });
         track.append(remove);
       }
       card.append(track);
+      if (entry.daily) {
+        const dailyStatus = document.createElement("p");
+        dailyStatus.className = "layers-help layer-daily-status";
+        dailyStatus.setAttribute("role", "status");
+        entry.dailyStatusNode = dailyStatus;
+        renderDailyStatus(entry);
+        card.append(dailyStatus);
+      }
       if (entry.id === "goes19-band13") {
         const legend = document.createElement("div");
         legend.className = "band13-legend";
@@ -750,12 +966,13 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         range.setAttribute("aria-label", "Horário da previsão do vento");
         range.addEventListener("input", () => {
           entry.layer.setFrame(Number(range.value));
-          renderWindControls();
+          renderWindControls(entry);
         });
         const time = document.createElement("p");
         time.setAttribute("aria-live", "polite");
+        const cycle = document.createElement("p");
         const source = document.createElement("p");
-        source.textContent = "GFS/NOAA via PacIOOS · 10 m acima do solo · dados a cada 3 h · grade amostrada a 1°.";
+        source.textContent = `GFS/NOAA · ${entry.wind === "10m" ? "10 m acima do solo" : "850 hPa (altura variável)"} · dados a cada 3 h · grade amostrada a 1°.`;
         const legend = document.createElement("div");
         legend.className = "wind-legend";
         legend.setAttribute("aria-label", "Velocidade do vento em metros por segundo");
@@ -774,10 +991,10 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
         warning.className = "wind-warning";
         warning.setAttribute("role", "status");
         label.append(range);
-        controls.append(label, time, source, legend, warning);
+        controls.append(label, time, cycle, source, legend, warning);
         card.append(controls);
-        entry.controls = { range, time, warning };
-        renderWindControls();
+        entry.controls = { range, time, cycle, warning };
+        renderWindControls(entry);
       }
       const info = document.createElement("div");
       info.id = `layer-info-${entry.id}`;
@@ -832,11 +1049,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
           mark.setAttribute("aria-hidden", "true");
           button.append(mark, document.createTextNode(item.name));
           button.addEventListener("click", () => {
-            const selected = territorialVisible[territorialMode];
-            if (selected.has(item.id)) selected.delete(item.id);
-            else selected.add(item.id);
-            button.setAttribute("aria-pressed", String(selected.has(item.id)));
-            territorialLayer.setVisibleCategories(territorialMode, selected);
+            toggleTerritorialCategory(territorialMode, item.id);
           });
           categories.append(button);
         }
@@ -876,6 +1089,9 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
 
   addButton.addEventListener("click", () => setCatalogOpen(catalog.hidden));
   closeButton.addEventListener("click", () => setCatalogOpen(false));
+  mobileLayout.addEventListener("change", () => {
+    if (!catalog.hidden) setCatalogOpen(false, false);
+  });
   document.addEventListener("click", (event) => {
     if (!catalog.hidden && !catalog.contains(event.target) && !addButton.contains(event.target)) {
       setCatalogOpen(false, false);
@@ -888,6 +1104,7 @@ export function initLayersManager(map, L, basemapLayers, territorialLayer) {
     }
   });
   search.addEventListener("input", renderCatalog);
+  map.on("moveend", () => active.filter((entry) => entry.daily && entry.visible).forEach(refreshDaily));
   renderList();
   renderCatalog();
   setStatus("");

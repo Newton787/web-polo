@@ -4,7 +4,7 @@
 <body>
   <output id="result">RUNNING</output>
   <script type="module">
-    import { fetchWindForecast, sampleWind } from "../assets/js/wind-layer.js?v=3";
+    import { fetchWindForecast, sampleWind } from "../assets/js/wind-layer.js?v=4";
 
     const result = document.getElementById("result");
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -56,9 +56,19 @@
       try { await fetchWindForecast(start); } catch (error) { failed = error.message.includes("inválido"); }
       assert(failed, "Componentes ausentes não devem ser interpretados como vento zero.");
       responseData = data;
+      const older = await fetchWindForecast(start + 5 * 3600000);
+      assert(older.fetchedAt === start, "Uma previsão com mais de quatro horas deve ser aceita enquanto válida.");
       failed = false;
-      try { await fetchWindForecast(start + 5 * 3600000); } catch (error) { failed = error.message.includes("desatualizada"); }
-      assert(failed, "Uma previsão antiga deve ser identificada como desatualizada.");
+      try { await fetchWindForecast(start + 24 * 3600000); } catch (error) { failed = error.message.includes("Horários"); }
+      assert(failed, "Uma previsão com intervalo encerrado deve ser recusada.");
+      responseData = { ...data, version: 3, level: "850hpa", run_utc: new Date(start).toISOString(),
+        warning: "Fonte indisponível." };
+      const upper = await fetchWindForecast(start + 5 * 3600000, undefined, "850hpa");
+      assert(requestURL.endsWith("vento_850.json") && upper.runAt === start && upper.warning.includes("indisponível"),
+        "O nível de 850 hPa deve usar seu próprio arquivo e preservar o aviso de falha.");
+      failed = false;
+      try { await fetchWindForecast(start + 5 * 3600000, undefined, "10m"); } catch (error) { failed = error.message.includes("Grade"); }
+      assert(failed, "Um arquivo de 850 hPa não pode ser aceito como vento a 10 m.");
       result.textContent = "PASS";
     } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

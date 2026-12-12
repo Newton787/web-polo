@@ -138,6 +138,8 @@ jobs:
           python scripts/historico_focos_mensais.py --territory data/cache/territorios_operacionais.gpkg --combine data/cache/historico-mensal --current-year "$year" --output-dir data/live
       - name: Atualizar focos operacionais
         run: python scripts/etl_focos_operacionais.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
+      - name: Gerar áreas prioritárias experimentais
+        run: python -m tools.areas_prioritarias --points data/live/focos_15d.geojson --territory data/cache/territorios_operacionais.gpkg --output data/live/areas_prioritarias.geojson --points-output data/live/focos_areas_prioritarias.json
       - name: Restaurar histórico incremental GOES-19
         uses: actions/cache/restore@v4
         with:
@@ -146,9 +148,20 @@ jobs:
           restore-keys: ${{ runner.os }}-noaa-fdc-v2-
       - name: Atualizar anomalia térmica
         run: python scripts/anomalia_termica.py --territory data/cache/territorios_operacionais.gpkg --output-dir data/live
+      - name: Definir hora do cache de vento
+        id: vento-hora
+        run: echo "hora=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+      - name: Restaurar previsão de vento
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/cache/vento.json
+            data/cache/vento_850.json
+          key: ${{ runner.os }}-vento-v3-${{ steps.vento-hora.outputs.hora }}
+          restore-keys: ${{ runner.os }}-vento-v3-
       - name: Atualizar previsão de vento
         continue-on-error: true
-        run: python scripts/etl_vento.py --output data/live/vento.json
+        run: python scripts/etl_vento.py --output data/live/vento.json --cache data/cache/vento.json --cache-850 data/cache/vento_850.json
       - name: Salvar histórico incremental GOES-19
         if: ${{ always() && !cancelled() && hashFiles('data/cache/noaa-thermal-v2.sqlite') != '' }}
         uses: actions/cache/save@v4
@@ -165,7 +178,9 @@ jobs:
           cp data/live/anomalia_hex_5km_*d.json _site/data/live/
           cp data/live/distribuicao_focos_*d.json _site/data/live/
           cp data/live/anomalia_termica.geojson _site/data/live/
-          cp data/live/vento.json _site/data/live/
+          cp data/live/areas_prioritarias.geojson _site/data/live/
+          cp data/live/focos_areas_prioritarias.json _site/data/live/
+          cp data/live/vento.json data/live/vento_850.json _site/data/live/
           cp data/live/focos_*.geojson data/live/focos_contagens.json data/live/focos_diarios.json data/live/focos_mensais.json data/live/focos_historicos.json data/live/limites_estados.geojson data/live/limites_municipios.geojson data/live/limites_ucs.geojson data/live/limites_tis.geojson data/live/territorios_focos.json _site/data/live/
       - uses: actions/upload-pages-artifact@v5
         with:

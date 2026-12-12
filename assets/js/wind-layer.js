@@ -16,7 +16,7 @@ export const WIND_LEGEND = [
   { label: "≥ 8", color: "#bc8dc4", rgb: [188, 141, 196] },
 ];
 
-function speedColor(speed) {
+export function speedColor(speed) {
   const position = Math.min(Math.max(speed / 2, 0), WIND_LEGEND.length - 1);
   const lower = Math.floor(position);
   const upper = Math.min(lower + 1, WIND_LEGEND.length - 1);
@@ -26,21 +26,25 @@ function speedColor(speed) {
   return `rgb(${rgb.join(",")})`;
 }
 
-export async function fetchWindForecast(now = Date.now(), signal) {
-  const response = await fetch("./data/live/vento.json", { signal, cache: "no-store" });
+export async function fetchWindForecast(now = Date.now(), signal, level = "10m") {
+  if (!["10m", "850hpa"].includes(level)) throw new RangeError("Nível de vento inválido.");
+  const response = await fetch(level === "10m" ? "./data/live/vento.json" : "./data/live/vento_850.json", { signal, cache: "no-store" });
   if (!response.ok) throw new Error(`Fonte de vento indisponível (HTTP ${response.status}).`);
   const data = await response.json();
   if (data.error) throw new Error(data.error);
   const fetchedAt = Date.parse(data.generated_utc);
-  if (data.version !== 2 || !Number.isFinite(fetchedAt) || !data.grid ||
+  const runAt = data.version === 3 ? Date.parse(data.run_utc) : null;
+  if (!((data.version === 2 && level === "10m") ||
+        (data.version === 3 && data.level === level && Number.isFinite(runAt) && runAt <= now)) ||
+      !Number.isFinite(fetchedAt) || !data.grid ||
       data.grid.west !== WEST - 360 || data.grid.east !== EAST - 360 ||
       data.grid.south !== SOUTH || data.grid.north !== NORTH || data.grid.step !== 1 ||
       !Array.isArray(data.frames) ||
       data.frames.length !== FORECAST_STEPS) {
     throw new Error("Grade ou metadados da previsão de vento inválidos.");
   }
-  if (now - fetchedAt > 4 * REFRESH_MS || fetchedAt - now > STEP_MS) {
-    throw new Error("Previsão de vento desatualizada ou com horário inválido.");
+  if (fetchedAt - now > STEP_MS) {
+    throw new Error("Horário de geração da previsão de vento inválido.");
   }
   const frames = data.frames.map((frame, index) => {
     const time = Date.parse(frame.time);
@@ -52,10 +56,14 @@ export async function fetchWindForecast(now = Date.now(), signal) {
     }
     return { time, u: Float32Array.from(frame.u), v: Float32Array.from(frame.v) };
   });
-  if (frames[0].time > now + STEP_MS || frames[frames.length - 1].time <= now) {
+  if (runAt != null && (runAt % (2 * STEP_MS) !== 0 || frames[0].time < runAt ||
+      (frames[0].time - runAt) % STEP_MS !== 0)) {
+    throw new Error("Ciclo ou horários da previsão de vento inválidos.");
+  }
+  if (frames[0].time > now || frames[frames.length - 1].time <= now) {
     throw new Error("Horários da previsão de vento indisponíveis.");
   }
-  return { frames, fetchedAt };
+  return { frames, fetchedAt, runAt, warning: data.warning || "" };
 }
 
 export function sampleWind(frame, lat, lon) {
@@ -75,7 +83,7 @@ export function sampleWind(frame, lat, lon) {
   };
 }
 
-export function createWindLayer(L, pane, forecast, onUpdate) {
+export function createWindLayer(L, pane, forecast, onUpdate, level = "10m") {
   const WindLayer = L.Layer.extend({
     initialize() {
       this.forecast = forecast;
@@ -83,6 +91,8 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
         frame.time <= Date.now() ? index : selected, 0);
       this.opacity = 1;
       this.particles = [];
+      this.followingLatest = true;
+      this.warning = forecast.warning || "";
     },
     onAdd(map) {
       this.map = map;
@@ -98,6 +108,8 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
       map.on("moveend zoomend", this.endMove, this);
       this.draw();
       this.timer = setInterval(() => this.refresh(), REFRESH_MS);
+      this.scheduleExpiry();
+      this.scheduleNextFrame();
       if (Date.now() - this.forecast.fetchedAt >= REFRESH_MS) this.refresh();
     },
     onRemove(map) {
@@ -105,6 +117,8 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
       map.off("move zoom resize", this.scheduleDraw, this);
       map.off("moveend zoomend", this.endMove, this);
       clearInterval(this.timer);
+      clearTimeout(this.expiryTimer);
+      clearTimeout(this.nextFrameTimer);
       if (this.controller) this.controller.abort();
       cancelAnimationFrame(this.animation);
       cancelAnimationFrame(this.drawFrame);
@@ -125,6 +139,8 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
         throw new RangeError("Horário de previsão de vento inválido.");
       }
       this.index = index;
+      this.followingLatest = false;
+      clearTimeout(this.nextFrameTimer);
       if (this.map) this.draw();
     },
     beginMove() {
@@ -143,22 +159,67 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
       this.moving = false;
       this.scheduleDraw();
     },
+    scheduleExpiry() {
+      clearTimeout(this.expiryTimer);
+      const delay = Math.max(0, this.forecast.frames[this.forecast.frames.length - 1].time - Date.now());
+      this.expiryTimer = setTimeout(() => {
+        if (!this.map) return;
+        cancelAnimationFrame(this.animation);
+        for (const canvas of [this.background, this.trails]) {
+          canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+        }
+        this.warning = "Previsão expirada; aguardando dados válidos.";
+        onUpdate(this.warning);
+        this.refresh();
+      }, delay);
+    },
+    scheduleNextFrame() {
+      clearTimeout(this.nextFrameTimer);
+      if (!this.followingLatest) return;
+      const next = this.forecast.frames.findIndex((frame) => frame.time > Date.now());
+      if (next < 0 || next === this.forecast.frames.length - 1) return;
+      this.nextFrameTimer = setTimeout(() => {
+        if (!this.map || !this.followingLatest) return;
+        this.index = this.forecast.frames.reduce((current, frame, index) =>
+          frame.time <= Date.now() ? index : current, 0);
+        this.draw();
+        onUpdate(this.warning);
+        this.scheduleNextFrame();
+      }, Math.max(0, this.forecast.frames[next].time - Date.now()));
+    },
     async refresh() {
       if (this.controller) return;
       const controller = new AbortController();
       this.controller = controller;
       try {
-        const next = await fetchWindForecast(Date.now(), controller.signal);
+        const next = await fetchWindForecast(Date.now(), controller.signal, level);
         if (controller.signal.aborted || !this.map) return;
+        const previous = this.forecast;
+        const older = previous.runAt != null && (next.runAt == null || next.runAt < previous.runAt ||
+          (next.runAt === previous.runAt && (next.frames[0].time < previous.frames[0].time ||
+            (next.frames[0].time === previous.frames[0].time && next.fetchedAt < previous.fetchedAt))));
+        if (older && previous.frames[previous.frames.length - 1].time > Date.now()) {
+          throw new Error("A fonte retornou um ciclo ou intervalo mais antigo que o exibido.");
+        }
         const selected = this.forecast.frames[this.index].time;
         this.forecast = next;
-        this.index = Math.max(0, next.frames.findIndex((frame) => frame.time >= selected));
+        const selectedIndex = next.frames.findIndex((frame) => frame.time >= selected);
+        this.index = this.followingLatest
+          ? next.frames.reduce((current, frame, index) => frame.time <= Date.now() ? index : current, 0)
+          : selectedIndex < 0 ? next.frames.length - 1 : selectedIndex;
+        this.scheduleExpiry();
+        this.scheduleNextFrame();
         this.draw();
-        onUpdate("");
+        this.warning = next.warning;
+        onUpdate(this.warning);
       } catch (error) {
         if (!controller.signal.aborted) {
           console.error("Erro ao atualizar previsão de vento:", error);
-          onUpdate(`Falha ao atualizar o vento: ${error.message} Os dados exibidos podem estar desatualizados.`);
+          const expired = this.forecast.frames[this.forecast.frames.length - 1].time <= Date.now();
+          this.warning = expired
+            ? `Previsão expirada e atualização falhou: ${error.message}`
+            : `Falha ao atualizar o vento: ${error.message} Os dados exibidos podem estar desatualizados.`;
+          onUpdate(this.warning);
         }
       } finally {
         if (this.controller === controller) this.controller = null;
@@ -178,6 +239,7 @@ export function createWindLayer(L, pane, forecast, onUpdate) {
         L.DomUtil.setPosition(canvas, this.map.containerPointToLayerPoint([0, 0]));
         canvas.getContext("2d").setTransform(scale, 0, 0, scale, 0, 0);
       }
+      if (this.forecast.frames[this.forecast.frames.length - 1].time <= Date.now()) return;
       const context = this.background.getContext("2d");
       const frame = this.forecast.frames[this.index];
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;

@@ -16,7 +16,7 @@
   <output id="result">RUNNING</output>
   <div id="map"></div>
   <script type="module">
-    import { createWindLayer, SOUTH_AMERICA_BOUNDS } from "../assets/js/wind-layer.js?v=3";
+    import { createWindLayer, SOUTH_AMERICA_BOUNDS } from "../assets/js/wind-layer.js?v=4";
 
     const result = document.getElementById("result");
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -28,7 +28,9 @@
       const pane = map.createPane("wind-test");
       const components = new Float32Array(71 * 81).fill(2);
       const now = Date.now();
-      const forecast = { fetchedAt: now, frames: [{ time: now, u: components, v: components }] };
+      const forecast = { fetchedAt: now, frames: [
+        { time: now, u: components, v: components }, { time: now + 3600000, u: components, v: components },
+      ] };
       const layer = createWindLayer(L, pane, forecast, () => {});
       layer.addTo(map);
       function checkCanvas() {
@@ -53,6 +55,66 @@
       checkCanvas();
       map.removeLayer(layer);
       assert(!pane.querySelector(".wind-canvas"), "Remover o vento deve remover seus canvases.");
+      const base = Date.now();
+      const timed = createWindLayer(L, pane, { fetchedAt: base, frames: [
+        { time: base - 1000, u: components, v: components },
+        { time: base + 200, u: components, v: components },
+        { time: base + 500, u: components, v: components },
+        { time: base + 10000, u: components, v: components },
+      ] }, () => {});
+      timed.addTo(map);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert(timed.index === 1, "O quadro atual deve avançar automaticamente ao início do próximo intervalo.");
+      timed.setFrame(0);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert(timed.index === 0, "Uma seleção manual deve permanecer escolhida.");
+      map.removeLayer(timed);
+      const realFetch = window.fetch;
+      window.fetch = async () => ({ ok: false, status: 503 });
+      let expiryWarning = "";
+      try {
+        const time = Date.now();
+        const expiring = createWindLayer(L, pane, { fetchedAt: time, frames: [
+          { time: time - 1000, u: components, v: components },
+          { time: time + 200, u: components, v: components },
+        ] }, (warning) => { expiryWarning = warning; });
+        expiring.addTo(map);
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        const pixel = pane.querySelector(".wind-canvas").getContext("2d").getImageData(1, 1, 1, 1).data;
+        assert(pixel[3] === 0 && expiryWarning.includes("expirada"),
+          "O vento expirado deve desaparecer e informar a falha de atualização.");
+        map.removeLayer(expiring);
+      } finally {
+        window.fetch = realFetch;
+      }
+      const current = Date.now();
+      const start = Math.floor(current / 10800000) * 10800000;
+      const run = Math.floor(current / 21600000) * 21600000;
+      const values = Array.from(components);
+      const timeFrames = Array.from({ length: 9 }, (_, i) =>
+        ({ time: new Date(start + i * 10800000).toISOString(), u: values, v: values }));
+      const currentForecast = { fetchedAt: current, runAt: run,
+        frames: timeFrames.map((frame) => ({ ...frame, time: Date.parse(frame.time) })) };
+      let regressionWarning = "";
+      const currentLayer = createWindLayer(L, pane, currentForecast, (warning) => { regressionWarning = warning; });
+      currentLayer.addTo(map);
+      window.fetch = async () => ({ ok: true, json: async () => ({ version: 3, level: "10m",
+        generated_utc: new Date(current).toISOString(), run_utc: new Date(run - 21600000).toISOString(),
+        grid: { west: -95, east: -25, south: -60, north: 20, step: 1 }, frames: timeFrames }) });
+      try {
+        await currentLayer.refresh();
+        assert(currentLayer.forecast.runAt === run && regressionWarning.includes("mais antigo"),
+          "Uma atualização não deve substituir o ciclo válido por outro mais antigo.");
+        window.fetch = async () => ({ ok: true, json: async () => ({ version: 3, level: "10m",
+          generated_utc: new Date(current - 3600000).toISOString(), run_utc: new Date(run).toISOString(),
+          grid: { west: -95, east: -25, south: -60, north: 20, step: 1 }, frames: timeFrames }) });
+        await currentLayer.refresh();
+        assert(currentLayer.forecast.fetchedAt === current && regressionWarning.includes("mais antigo"),
+          "Uma publicação antiga do mesmo ciclo não deve substituir dados mais recentes.");
+      } finally {
+        window.fetch = realFetch;
+        map.removeLayer(currentLayer);
+      }
       result.textContent = "PASS";
     } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

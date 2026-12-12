@@ -26,6 +26,8 @@
   <div role="tabpanel"><p id="trend-status"></p><span id="trend-legend-mean"></span><div style="width: 320px; height: 165px"><canvas id="trend-chart"></canvas></div><p id="trend-chart-error" hidden></p><p id="trend-24h-note" hidden></p><div id="trend-values"></div></div>
   <p id="fires-status"></p><p id="territory-status"></p><p id="boundary-status" hidden></p>
   <p id="navigation-error" hidden></p>
+  <div id="mock-map"></div><button id="mobile-selection-clear" hidden>Limpar seleção</button>
+  <span id="mobile-selection-status"></span>
   <button data-fire-satellite="NOAA-20" aria-pressed="false"><span id="territory-noaa-20"></span><span id="territory-noaa-20-note"></span></button>
   <button data-fire-satellite="NOAA-21" aria-pressed="false"><span id="territory-noaa-21"></span><span id="territory-noaa-21-note"></span></button>
   <button data-fire-satellite="ambos" aria-pressed="true" class="active"><span id="territory-total"></span><span id="territory-total-source"></span></button>
@@ -43,7 +45,7 @@
   <section id="thermal-trend-section" hidden><button id="thermal-trend-back">Voltar</button><p id="thermal-trend-status"></p><div id="thermal-trend-content" hidden><div class="trend-visual" style="width: 320px"><canvas id="thermal-trend-chart"></canvas><div class="thermal-trend-dates"><span id="thermal-trend-start-date"></span><span id="thermal-trend-end-date"></span></div></div><p id="thermal-chart-error" hidden></p><div id="thermal-trend-values"></div></div></section>
   <p id="thermal-status"></p><span id="thermal-total"></span><span id="thermal-grouped"></span><span id="thermal-updated"></span>
   <script type="module">
-    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=51";
+    import { initOperationalFires, calcularVariacaoMensal, corVariacaoMensal, formatTerritoryPercent } from "../assets/js/operational-fires.js?v=52";
     import { fireAgeBand, FIRE_AGE_BANDS } from "../assets/js/fire-age.js?v=2";
     import { calcularVariacao24h, calcularVariacaoJanela, calcularSerieMediaMovel } from "../assets/js/fire-trend.js?v=14";
     import { initThermalAnomaly, thermalInactiveOpacity, thermalSeries } from "../assets/js/thermal-anomaly.js?v=27";
@@ -205,12 +207,19 @@
     };
 
     const layers = new Set();
+    const mockMap = document.getElementById("mock-map");
+    const originalMatchMedia = window.matchMedia.bind(window);
+    let mobileSelectionTest = false;
+    window.matchMedia = (query) => query === "(max-width: 800px)"
+      ? { get matches() { return mobileSelectionTest; }, addEventListener() {} }
+      : originalMatchMedia(query);
     const fitted = [];
     const panes = {};
     let pointsVisible = false;
     let popupContent;
     const map = {
       createPane(name) { const pane = document.createElement("div"); panes[name] = pane; return pane; },
+      getContainer: () => mockMap,
       getPanes: () => ({ overlayPane: document.getElementById("overlay") }),
       on() {}, off() {}, getSize: () => ({ x: 1, y: 1 }),
       containerPointToLayerPoint: () => [0, 0],
@@ -218,7 +227,11 @@
       getZoom: () => 3, fitBounds(bounds) { fitted.push(bounds); },
       latLngToContainerPoint: () => ({ x: 0, y: 0, distanceTo: () => 0 }),
       hasLayer: (layer) => layers.has(layer),
-      removeLayer(layer) { layers.delete(layer); if (layer.onRemove) layer.onRemove(this); },
+      removeLayer(layer) {
+        layers.delete(layer);
+        if (layer.onRemove) layer.onRemove(this);
+        if (layer.getLayers) layer.getLayers().forEach((child) => child.getElement().remove());
+      },
     };
     const L = {
       Layer: { extend: (methods) => {
@@ -238,12 +251,16 @@
       latLngBounds: (initial) => ({ initial, items: [], extend(bounds) { this.items.push(bounds); return this; } }),
       geoJSON(collection, options) {
         const children = collection.features.filter((feature) => !options.filter || options.filter(feature))
-          .map((feature) => ({ feature, on(name, callback) { this[name] = callback; }, getBounds: () => ({
-            id: feature.properties.code_muni || feature.properties.area_id || feature.properties.abbrev_state,
-          }) }));
+          .map((feature) => {
+            const element = document.createElement("div");
+            const layer = { feature, on(name, callback) { this[name] = callback; }, getElement: () => element,
+              getBounds: () => ({ id: feature.properties.code_muni || feature.properties.area_id || feature.properties.abbrev_state }) };
+            element.addEventListener("click", (event) => layer.click({ originalEvent: event, containerPoint: { x: 0, y: 0 } }));
+            return layer;
+          });
         for (const layer of children) options.onEachFeature(layer.feature, layer);
         return {
-          addTo() { layers.add(this); return this; },
+          addTo() { layers.add(this); for (const child of children) { mockMap.append(child.getElement()); child.add?.(); } return this; },
           getLayers: () => children,
           getBounds: () => [[0, 0], [1, 1]],
           setStyle(style) { for (const child of children) child.style = style(child.feature); },
@@ -578,6 +595,63 @@
         panes.firePane.querySelector("canvas") && panes.firePane.style.pointerEvents === "none",
       "Focos devem ser desenhados acima dos limites sem bloquear cliques territoriais.");
       const stateLayer = [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) => child.feature.properties.abbrev_state === "MT"));
+      const state = (id) => stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === id);
+      const pointer = (layer, type, x = 10) => layer.getElement().dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: 10,
+      }));
+      const touchClick = (layer) => {
+        pointer(layer, "pointerdown");
+        pointer(layer, "pointerup");
+        layer.getElement().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      };
+      const hold = async (layer) => {
+        pointer(layer, "pointerdown");
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        pointer(layer, "pointerup");
+        layer.getElement().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      };
+      const clearMobile = document.getElementById("mobile-selection-clear");
+      const previousVibrate = Object.getOwnPropertyDescriptor(navigator, "vibrate");
+      let vibrations = 0;
+      Object.defineProperty(navigator, "vibrate", { configurable: true, value: () => { vibrations++; return true; } });
+      mobileSelectionTest = true;
+      pointsVisible = true;
+      pointer(state("PA"), "pointerdown");
+      pointer(state("PA"), "pointermove", 30);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      pointer(state("PA"), "pointerup", 30);
+      assert(clearMobile.hidden && vibrations === 0 && path.querySelectorAll("button").length === 1,
+        "Arrastar o mapa deve cancelar o toque prolongado.");
+      const beforeMobileFit = fitted.length;
+      await hold(state("PA"));
+      assert(!clearMobile.hidden && vibrations === 1 && path.textContent.includes("Pará") &&
+        fitted.length === beforeMobileFit && !popupContent,
+      "Segurar um estado deve selecionar sem ampliar, mesmo sobre um foco, e oferecer retorno visual e vibratório.");
+      touchClick(state("MT"));
+      assert(path.textContent.includes("2 estados") && total() === "4" && fitted.length === beforeMobileFit,
+        "Toques seguintes devem combinar estados sem reenquadrar o mapa.");
+      touchClick(state("MT"));
+      assert(path.textContent.includes("2 estados"), "Tocar novamente no mesmo estado não deve duplicá-lo.");
+      clearMobile.click();
+      assert(clearMobile.hidden && path.querySelectorAll("button").length === 1 && total() === "4",
+        "Limpar deve encerrar o modo e restaurar a Amazônia Legal.");
+      pointsVisible = false;
+      state("PA").click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const mobileMunicipalities = [...layers].find((layer) => layer.getLayers && layer.getLayers().some((child) => child.feature.properties.code_muni));
+      const municipality = (id) => mobileMunicipalities.getLayers().find((child) => child.feature.properties.code_muni === id);
+      const beforeMunicipalityFit = fitted.length;
+      await hold(municipality("1"));
+      touchClick(municipality("2"));
+      assert(path.textContent.includes("2 municípios") && total() === "2" && fitted.length === beforeMunicipalityFit &&
+        vibrations === 2 && !clearMobile.hidden,
+      "O mesmo gesto deve combinar municípios sem reenquadrar ou descartar seus limites.");
+      clearMobile.click();
+      assert(clearMobile.hidden && path.querySelectorAll("button").length === 1,
+        "Limpar municípios deve restaurar a Amazônia Legal.");
+      mobileSelectionTest = false;
+      if (previousVibrate) Object.defineProperty(navigator, "vibrate", previousVibrate);
+      else delete navigator.vibrate;
       pointsVisible = true;
       stateLayer.getLayers().find((child) => child.feature.properties.abbrev_state === "MT")
         .click({ originalEvent: { shiftKey: false }, containerPoint: { x: 0, y: 0 } });
@@ -1158,6 +1232,60 @@
       controller.setMode("fires");
       assert(path.textContent.includes("Pará") && path.textContent.includes("Terra indígena") && total() === "1",
         "Alterar o recorte térmico não deve substituir o recorte salvo dos focos.");
+      const priorityFeatures = [
+        { properties: {
+          areas: { estados: ["PA", "MT"], municipios: ["1", "3"], ucs: ["4", "6"], tis: ["5"] },
+          areas_por_estado: {
+            PA: { municipios: ["1"], ucs: ["4"], tis: ["5"] },
+            MT: { municipios: ["3"], ucs: ["6"], tis: [] },
+          },
+        } },
+        { properties: {
+          areas: { estados: ["PA"], municipios: ["2"], ucs: ["4"], tis: [] },
+          areas_por_estado: { PA: { municipios: ["2"], ucs: ["4"], tis: [] } },
+        } },
+        { properties: {
+          areas: { estados: ["MT"], municipios: ["3"], ucs: ["6"], tis: ["5"] },
+          areas_por_estado: { MT: { municipios: ["3"], ucs: ["6"], tis: ["5"] } },
+        } },
+      ];
+      controller.setPriorityFeatures(priorityFeatures);
+      controller.setMode("priority");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
+      assert(document.getElementById("territory-list-summary").textContent.includes("3 áreas prioritárias") &&
+        rankRow("Pará").querySelector(".territory-rank-count").textContent === "2" &&
+        rankRow("Mato Grosso").querySelector(".territory-rank-count").textContent === "2",
+      "Áreas que cruzam estados devem ser contadas em cada estado, mas uma vez no total.");
+      rankRow("Pará").click();
+      assert(rankRow("Melgaço").querySelector(".territory-rank-count").textContent === "1" &&
+        rankRow("Gurupá").querySelector(".territory-rank-count").textContent === "1" &&
+        !rankRow("Sem focos"),
+      "O estado deve ranquear somente municípios que intersectam áreas.");
+      rankRow("Melgaço").click();
+      assert(controller.matchesPrioritySelection(priorityFeatures[0].properties) &&
+        !controller.matchesPrioritySelection(priorityFeatures[1].properties),
+      "A seleção municipal deve filtrar as áreas por interseção.");
+      document.querySelector("#territory-list .territory-rank-back").click();
+      addTerritoryFilter();
+      clickText(menu, "Unidades de conservação");
+      assert(rankRow("Parque").querySelector(".territory-rank-count").textContent === "2" &&
+        !rankRow("Reserva"),
+      "O recorte estadual deve excluir interseções com UCs ocorridas apenas fora do estado.");
+      clickText(path, "Amazônia Legal");
+      clickText(menu, "Toda a Amazônia Legal");
+      browseCategory("Terras indígenas");
+      assert(rankRow("Terra indígena").querySelector(".territory-rank-count").textContent === "2",
+        "O ranking de terras indígenas deve contar as áreas intersectadas.");
+      rankRow("Terra indígena").click();
+      assert(controller.matchesPrioritySelection(priorityFeatures[0].properties) &&
+        !controller.matchesPrioritySelection(priorityFeatures[1].properties) &&
+        controller.matchesPrioritySelection(priorityFeatures[2].properties),
+      "Selecionar uma terra indígena deve filtrar as áreas correspondentes.");
+      controller.setPriorityFeatures(null);
+      assert(rankRow("Terra indígena").getAttribute("aria-label").includes("dados indisponíveis"),
+        "Sem cruzamentos disponíveis, o ranking deve indicar indisponibilidade, não zero.");
+      controller.setMode("fires");
       const feature = {
         type: "Feature", geometry: { type: "Point", coordinates: [0, 0] },
         properties: { satellite: "GOES-19", cluster_id: 1, cluster_count: 1, active: true,

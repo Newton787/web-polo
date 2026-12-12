@@ -20,6 +20,7 @@
       try {
         const doc = frame.contentDocument;
         const win = frame.contentWindow;
+        if (doc.getElementById("welcome-dialog").open) doc.getElementById("welcome-close").click();
         const viewport = doc.getElementById("sidebar-panel-viewport");
         const track = doc.getElementById("sidebar-panel-track");
         const labelTrack = doc.getElementById("polo-label-track");
@@ -28,6 +29,26 @@
         const layersEyebrow = layers.querySelector(".layers-body > .eyebrow");
         const invite = doc.querySelector(".polo-scroll-trigger");
         await waitFor(() => viewport.classList.contains("is-mobile-ready"));
+        for (const id of ["tile-status", "navigation-error", "location-status", "geopdf-status", "sentinel-map-status"]) {
+          const status = doc.getElementById(id);
+          const originalText = status.textContent;
+          status.textContent = "Aviso de teste";
+          status.hidden = false;
+          const close = status.nextElementSibling;
+          assert(close.getAttribute("aria-label") && win.getComputedStyle(close.parentElement).display !== "none" &&
+            win.getComputedStyle(close).pointerEvents === "auto",
+          "Cada aviso do mapa deve ter um controle de fechamento acessível.");
+          close.click();
+          assert(status.hidden && win.getComputedStyle(close.parentElement).display === "none",
+            "Fechar um aviso deve ocultar somente seu próprio conteúdo.");
+          status.textContent = originalText;
+        }
+        const locationStatus = doc.getElementById("location-status");
+        locationStatus.textContent = "Novo aviso de localização";
+        locationStatus.hidden = false;
+        assert(win.getComputedStyle(locationStatus.parentElement).display !== "none",
+          "Um novo aviso deve aparecer depois que o anterior foi fechado.");
+        locationStatus.nextElementSibling.click();
         const mapLogo = doc.querySelector(".map-logo");
         assert(win.getComputedStyle(mapLogo).display === "none",
           "A logo sobre o mapa deve ficar oculta no celular.");
@@ -81,8 +102,298 @@
         assert(!creatorDialog.open && doc.activeElement === creatorOpen,
           "Escape deve fechar a apresentação e devolver o foco ao rodapé.");
         assert([...doc.querySelectorAll("#painel-territorial button")].map((button) => button.id).join(",") ===
-          "mode-fires,mode-thermal,mode-anomaly",
+          "mode-fires,mode-thermal,mode-anomaly,mode-priority",
         "A anomalia térmica deve ficar ao lado de focos de calor.");
+        const counts = [2, 0, 0, 7, 25, 37, 28];
+        const priorityFixture = {
+          type: "FeatureCollection",
+          metadata: { gerado_em_utc: "2026-10-11T01:00:00Z", inicio_utc_inclusivo: "2026-10-04T00:00:00Z", fim_utc_exclusivo: "2026-10-11T00:00:00Z" },
+          features: Array.from({ length: 20 }, (_, i) => {
+            const lon = -60 + i * .1;
+            return {
+              type: "Feature",
+              geometry: { type: "Polygon", coordinates: [[[lon, -3], [lon + .05, -3], [lon + .05, -2.95], [lon, -2.95], [lon, -3]]] },
+              properties: {
+                id_ensaio: i + 2, centro_aproximado: { lat: -3, lon },
+                area_envoltorio_ha_epsg5880: 95731.25,
+                areas: { estados: [i < 10 ? "PA" : "AM"], municipios: i < 10 ? [i < 5 ? "1500107" : "1500131"] : [], ucs: [], tis: [] },
+                areas_por_estado: i < 10
+                  ? { PA: { municipios: [i < 5 ? "1500107" : "1500131"], ucs: [], tis: [] } }
+                  : { AM: { municipios: [], ucs: [], tis: [] } },
+                serie_diaria: counts.map((contagem, day) => ({
+                  data_utc: `2026-10-${String(day + 4).padStart(2, "0")}`, contagem,
+                  frp_disponiveis: 0, frp_soma: null, frp_mediana: null,
+                })),
+                atividade_observada: { classificacao: "aumentando", tres_dias_anteriores: 7,
+                  ultimos_tres_dias: 90, variacao_percentual: 100 * 83 / 7 },
+              },
+            };
+          }),
+        };
+        const priorityPoints = {
+          metadata: priorityFixture.metadata,
+          areas: Object.fromEntries(priorityFixture.features.map((feature) => [
+            feature.properties.id_ensaio, {
+              mais_recente_utc: "2026-10-10T12:00:00Z",
+              pontos: counts.flatMap((count, day) => Array.from({ length: count }, () => [
+                feature.properties.centro_aproximado.lon + .02, -2.98, 7 - day,
+              ])),
+            },
+          ])),
+        };
+        const priorityOriginalFetch = win.fetch.bind(win);
+        const priorityRequests = [];
+        let priorityPointsMode = "error";
+        let releasePriorityPoints;
+        win.fetch = (url, options) => {
+          if (String(url) === "./data/live/areas_prioritarias.geojson") {
+            priorityRequests.push(String(url));
+            return Promise.resolve(new win.Response(JSON.stringify(priorityFixture), {
+              headers: { "Content-Type": "application/json" },
+            }));
+          }
+          if (String(url) === "./data/live/focos_areas_prioritarias.json") {
+            if (priorityPointsMode === "error") return Promise.resolve(new win.Response("", { status: 503 }));
+            if (priorityPointsMode === "delayed") {
+              return new Promise((resolve) => {
+                releasePriorityPoints = () => resolve(new win.Response(JSON.stringify(priorityPoints)));
+              });
+            }
+            const points = priorityPointsMode === "mismatch"
+              ? { ...priorityPoints, metadata: { ...priorityPoints.metadata, gerado_em_utc: "2026-10-12T00:00:00Z" } }
+              : priorityPoints;
+            return Promise.resolve(new win.Response(JSON.stringify(points), {
+              headers: { "Content-Type": "application/json" },
+            }));
+          }
+          return priorityOriginalFetch(url, options);
+        };
+        doc.getElementById("mode-priority").click();
+        assert(!doc.getElementById("priority-panel").hidden && doc.getElementById("fire-panel").hidden &&
+          !doc.getElementById("priority-map-legend").hidden,
+        "A aba de áreas prioritárias deve mostrar o painel e a legenda no celular.");
+        const priorityInfo = doc.querySelector("#priority-panel > .priority-info");
+        assert(!priorityInfo.open && !doc.getElementById("priority-status").hidden,
+          "As informações devem iniciar recolhidas, mantendo o estado dos dados visível.");
+        priorityInfo.querySelector("summary").click();
+        assert(priorityInfo.open && priorityInfo.textContent.includes("Áreas prioritárias são regiões estratégicas") &&
+          priorityInfo.textContent.includes("não mede a proporção"),
+        "O controle deve exibir a descrição e as limitações do método.");
+        priorityInfo.querySelector("summary").click();
+        await waitFor(() => doc.querySelectorAll("#priority-list button").length === 20);
+        const priorityList = doc.getElementById("priority-list");
+        assert(priorityList.scrollHeight === priorityList.clientHeight &&
+          priorityList.firstElementChild.getBoundingClientRect().width >= priorityList.clientWidth - 5,
+        "A lista deve ocupar a largura disponível e usar a rolagem do painel, sem uma área de rolagem interna.");
+        assert(priorityRequests.length === 1 && priorityRequests[0] === "./data/live/areas_prioritarias.geojson" &&
+          !doc.getElementById("priority-current") && !doc.getElementById("priority-history") &&
+          doc.getElementById("priority-status").textContent.includes("04/10/2026 a 10/10/2026 UTC"),
+        "A análise deve carregar apenas a fonte atual e manter o período visível.");
+        assert(!doc.querySelector(".leaflet-priority-pane canvas"),
+          "Nenhum foco deve ser desenhado antes de selecionar uma área.");
+        const priorityPalette = ["#d7191c", "#f07c4a", "#fec980", "#ffffbf", "#c7e8ad", "#80bfab", "#2b83ba"];
+        const legendSwatches = [...doc.querySelectorAll(".priority-age-legend .priority-age-swatch")];
+        const cssColors = legendSwatches.map((swatch) => win.getComputedStyle(swatch).backgroundColor);
+        assert(legendSwatches.length === 7 &&
+          cssColors.join(";") === ["rgb(215, 25, 28)", "rgb(240, 124, 74)", "rgb(254, 201, 128)",
+            "rgb(255, 255, 191)", "rgb(199, 232, 173)", "rgb(128, 191, 171)", "rgb(43, 131, 186)"].join(";"),
+        "A legenda deve apresentar as sete cores da referência em ordem de idade.");
+        const originalStroke = win.CanvasRenderingContext2D.prototype.stroke;
+        const priorityStrokeColors = new Set();
+        win.CanvasRenderingContext2D.prototype.stroke = function (...args) {
+          if (this.canvas.parentElement?.classList.contains("leaflet-priority-pane")) {
+            priorityStrokeColors.add(this.strokeStyle);
+          }
+          return originalStroke.apply(this, args);
+        };
+        const priorityCard = doc.querySelector("#priority-list button");
+        assert(priorityCard.querySelector(".priority-area-name").textContent === "Área 2" &&
+          priorityCard.querySelector(".priority-area-count").textContent === "99" &&
+          priorityCard.querySelector(".priority-area-trend").textContent === "↗ Aumento das detecções" &&
+          priorityCard.querySelector(".priority-area-location").textContent === "95.731,3 ha" &&
+          priorityCard.querySelector(".priority-area-chevron").textContent === "+" &&
+          priorityCard.getAttribute("aria-label").includes("Envoltório: 95.731,3 ha"),
+        "O cartão deve identificar a área do envoltório, focos e tendência.");
+        const curve = priorityCard.querySelector(".priority-area-background polyline");
+        const points = curve.getAttribute("points").split(" ").map((point) => point.split(",").map(Number));
+        assert(points.length === 7 && points[1][1] === 90 && points[2][1] === 90 &&
+          points[5][1] === 10 && points[6][1] > points[5][1] &&
+          priorityCard.getAttribute("aria-label").includes("04/10/2026: 2") &&
+          priorityCard.querySelector(".priority-area-background").getAttribute("aria-hidden") === "true",
+        "O fundo deve representar os sete focos diários reais e oferecer alternativa textual.");
+        doc.querySelector(".leaflet-priority-pane path").dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        assert(doc.querySelectorAll(".leaflet-priority-pane path")[0].getAttribute("fill-opacity") === "0" &&
+          doc.querySelectorAll(".leaflet-priority-pane path")[1].getAttribute("fill-opacity") === "0.3",
+        "Somente a área selecionada deve perder o preenchimento.");
+        const firstItem = priorityCard.closest(".priority-area-item");
+        const firstPanel = doc.getElementById(priorityCard.getAttribute("aria-controls"));
+        await waitFor(() => doc.getElementById("priority-foci-status").textContent.includes("HTTP 503"));
+        assert(!doc.querySelector(".leaflet-priority-pane canvas"),
+          "Falhas ao carregar focos devem ser informadas sem exibir pontos.");
+        priorityPointsMode = "mismatch";
+        doc.querySelector(".leaflet-priority-pane path").dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        await waitFor(() => doc.getElementById("priority-foci-status").textContent.includes("não correspondem"));
+        assert(!doc.querySelector(".leaflet-priority-pane canvas"),
+          "Uma atualização incompatível não deve produzir pontos.");
+        priorityPointsMode = "delayed";
+        doc.querySelector(".leaflet-priority-pane path").dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        priorityCard.click();
+        releasePriorityPoints();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert(priorityCard.getAttribute("aria-expanded") === "false" &&
+          priorityCard.querySelector(".priority-area-selected").hidden &&
+          !doc.querySelector(".leaflet-priority-pane canvas") &&
+          doc.querySelector(".leaflet-priority-pane path").getAttribute("fill-opacity") === "0.3",
+        "Fechar durante o carregamento não deve permitir que a seleção reapareça.");
+        priorityPointsMode = "valid";
+        doc.querySelector(".leaflet-priority-pane path").dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        await waitFor(() => doc.getElementById("priority-foci-status").textContent.startsWith("Área 2 · 99"));
+        assert(doc.getElementById("priority-foci-status").textContent.includes("10/10/2026 12:00:00 UTC"),
+          "O horário do foco mais recente deve acompanhar os dias relativos.");
+        const ageDetails = doc.getElementById("priority-age-details");
+        assert(!ageDetails.hidden && !ageDetails.open &&
+          [...doc.querySelectorAll("#priority-age-values tr")].map((row) => row.lastElementChild.textContent).join(",") ===
+            "28,37,25,7,0,0,2",
+        "As sete faixas relativas devem oferecer uma alternativa textual às marcas no mapa.");
+        assert([...doc.querySelectorAll("#priority-age-values .priority-age-swatch")]
+          .every((swatch, i) => win.getComputedStyle(swatch).backgroundColor === cssColors[i]),
+        "A tabela e a legenda devem usar as mesmas cores.");
+        assert(doc.querySelectorAll(".leaflet-priority-pane canvas").length === 1,
+          "Os focos devem aparecer somente após selecionar uma área.");
+        await waitFor(() => [0, 1, 2, 3, 6].every((i) => priorityStrokeColors.has(priorityPalette[i])));
+        assert(priorityCard.getAttribute("aria-expanded") === "true" &&
+          priorityCard.querySelector(".priority-area-chevron").textContent === "−" &&
+          !priorityCard.querySelector(".priority-area-selected").hidden &&
+          firstPanel.contains(doc.getElementById("priority-detail-section")) && !firstPanel.inert &&
+          doc.querySelectorAll("#priority-detail-section").length === 1 &&
+          doc.querySelectorAll("#priority-daily tr").length === 7,
+        "A seleção do mapa deve abrir o painel único junto ao cartão com os sete dias.");
+        const chartDetails = doc.querySelector(".priority-chart-details");
+        const chartLegend = doc.querySelector(".priority-chart-legend .trend-daily");
+        const chartBar = doc.querySelector(".priority-chart-bar");
+        assert(!chartDetails.open &&
+          win.getComputedStyle(chartLegend).backgroundImage === win.getComputedStyle(chartBar).backgroundImage,
+        "A tabela deve começar recolhida e a legenda deve usar o mesmo degradê das barras.");
+        chartDetails.querySelector("summary").click();
+        assert(chartDetails.open && chartDetails.querySelectorAll("tbody tr").length === 7,
+          "O controle deve revelar a tabela diária sem recolher a área.");
+        chartDetails.querySelector("summary").click();
+        const secondCard = doc.querySelectorAll("#priority-list .priority-area-button")[1];
+        doc.querySelectorAll(".leaflet-priority-pane path")[1].dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        assert(doc.querySelectorAll(".leaflet-priority-pane path")[0].getAttribute("fill-opacity") === "0.3" &&
+          doc.querySelectorAll(".leaflet-priority-pane path")[1].getAttribute("fill-opacity") === "0",
+        "Ao selecionar outra área, a anterior deve recuperar o preenchimento.");
+        assert(firstPanel.inert && !firstItem.classList.contains("is-expanded") &&
+          secondCard.getAttribute("aria-expanded") === "true" &&
+          doc.getElementById(secondCard.getAttribute("aria-controls")).contains(doc.getElementById("priority-detail-section")) &&
+          !doc.getElementById("priority-summary"),
+        "Trocar a seleção deve mover o painel para a área correta.");
+        await waitFor(() => doc.getElementById("priority-foci-status").textContent.startsWith("Área 3 · 99"));
+        assert(doc.querySelectorAll(".leaflet-priority-pane canvas").length === 1,
+          "Trocar de área deve substituir os focos exibidos, sem sobrepor camadas.");
+        const interpretation = doc.querySelector("#priority-detail-section .fire-info");
+        interpretation.querySelector("summary").click();
+        interpretation.querySelector("summary").focus();
+        assert(interpretation.open && secondCard.getAttribute("aria-expanded") === "true",
+          "O controle de interpretação não deve recolher o accordion.");
+        secondCard.click();
+        assert(secondCard.getAttribute("aria-expanded") === "false" &&
+          secondCard.querySelector(".priority-area-chevron").textContent === "+" &&
+          doc.getElementById(secondCard.getAttribute("aria-controls")).inert &&
+          secondCard.querySelector(".priority-area-selected").hidden && doc.activeElement === secondCard &&
+          !secondCard.getAttribute("aria-label").includes("Selecionada no mapa") &&
+          !doc.querySelector(".leaflet-priority-pane canvas") &&
+          doc.querySelectorAll(".leaflet-priority-pane path")[1].getAttribute("fill-opacity") === "0.3",
+        "Recolher deve limpar a seleção e os focos, devolver o foco e retirar o conteúdo da navegação.");
+        const farCard = doc.querySelectorAll("#priority-list .priority-area-button")[19];
+        doc.querySelectorAll(".leaflet-priority-pane path")[19].dispatchEvent(
+          new win.MouseEvent("click", { bubbles: true })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const farRect = farCard.getBoundingClientRect();
+        const listRect = doc.getElementById("priority-list").getBoundingClientRect();
+        assert(farCard.getAttribute("aria-expanded") === "true" &&
+          farRect.top >= listRect.top - 2 && farRect.bottom <= listRect.bottom + 2 &&
+          farRect.top >= doc.querySelector(".map-area").getBoundingClientRect().bottom - 2 &&
+          farRect.bottom <= win.innerHeight + 2,
+        "Selecionar uma área distante no mapa deve revelar seu cartão expandido na lista.");
+        frame.style.width = "1000px";
+        await waitFor(() => !win.matchMedia("(max-width: 800px)").matches);
+        const priorityCards = doc.querySelectorAll("#priority-list .priority-area-button");
+        const priorityPaths = doc.querySelectorAll(".leaflet-priority-pane path");
+        priorityPaths[10].dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        await waitFor(() => {
+          const panel = territory.getBoundingClientRect();
+          const previous = priorityCards[9].getBoundingClientRect();
+          const selected = priorityCards[10].getBoundingClientRect();
+          return priorityCards[10].getAttribute("aria-expanded") === "true" &&
+            previous.top >= panel.top - 2 && previous.top <= panel.top + 3 &&
+            previous.bottom < selected.top && selected.bottom <= panel.bottom + 2;
+        });
+        const panelRect = territory.getBoundingClientRect();
+        const precedingRect = priorityCards[9].getBoundingClientRect();
+        const selectedRect = priorityCards[10].getBoundingClientRect();
+        assert(priorityCards[10].getAttribute("aria-expanded") === "true" &&
+          precedingRect.top >= panelRect.top - 2 && precedingRect.top <= panelRect.top + 3 &&
+          precedingRect.bottom < selectedRect.top &&
+          selectedRect.bottom <= panelRect.bottom + 2,
+        "No computador, a área selecionada deve aparecer abaixo do cartão anterior.");
+        for (const index of [0, 19]) {
+          priorityPaths[index].dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          const rect = priorityCards[index].getBoundingClientRect();
+          assert(priorityCards[index].getAttribute("aria-expanded") === "true" &&
+            rect.top >= panelRect.top - 2 && rect.bottom <= panelRect.bottom + 2,
+          "O primeiro e o último cartão devem continuar visíveis ao selecionar no mapa.");
+        }
+        frame.style.width = "390px";
+        await waitFor(() => win.matchMedia("(max-width: 800px)").matches && layers.parentElement === track);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const priorityLegend = doc.getElementById("priority-legend-toggle");
+        priorityLegend.click();
+        assert(priorityLegend.getAttribute("aria-pressed") === "false",
+          "A legenda deve permitir ocultar as áreas prioritárias.");
+        assert(!doc.querySelector(".leaflet-priority-pane canvas"),
+          "Ocultar áreas prioritárias também deve ocultar os focos selecionados.");
+        priorityLegend.click();
+        assert(doc.querySelector(".leaflet-priority-pane canvas"),
+          "Reexibir áreas prioritárias deve restaurar os focos selecionados.");
+        const stateRow = doc.querySelector('#territory-list [data-rank-id="PA"]');
+        assert(doc.getElementById("priority-panel").contains(doc.getElementById("territory-statistics")) &&
+          stateRow.querySelector(".territory-rank-count").textContent === "10" &&
+          doc.getElementById("territory-list-summary").textContent.includes("20 áreas prioritárias"),
+        "O ranking inicial deve contar áreas distintas por estado e ficar no painel prioritário.");
+        stateRow.click();
+        await waitFor(() => doc.getElementById("territory-list-title").textContent.includes("MUNICÍPIOS"));
+        assert(doc.querySelectorAll("#priority-list .priority-area-item:not([hidden])").length === 10 &&
+          doc.querySelectorAll(".leaflet-priority-pane path").length === 10 &&
+          !doc.querySelector(".leaflet-priority-pane canvas") &&
+          doc.querySelector('#territory-list [data-rank-id="1500107"] .territory-rank-count').textContent === "5" &&
+          doc.querySelectorAll("#territory-list .territory-rank-item").length === 2,
+        "O estado deve filtrar mapa e cartões, limpar uma área fora da seleção e listar municípios com áreas.");
+        doc.querySelector('#territory-list [data-rank-id="1500107"]').click();
+        assert(doc.querySelectorAll("#priority-list .priority-area-item:not([hidden])").length === 5 &&
+          doc.querySelectorAll(".leaflet-priority-pane path").length === 5 &&
+          doc.getElementById("priority-count").textContent === "5 áreas",
+        "O município deve mostrar somente áreas que o intersectam.");
+        doc.getElementById("mode-fires").click();
+        assert(doc.getElementById("priority-panel").hidden && !doc.getElementById("fire-panel").hidden,
+          "Ao sair da aba, o painel de focos deve ser restaurado.");
+        assert(!doc.querySelector(".leaflet-priority-pane canvas"),
+          "Os focos da área selecionada não devem permanecer em outra análise.");
+        win.CanvasRenderingContext2D.prototype.stroke = originalStroke;
+        win.fetch = priorityOriginalFetch;
         const period12Label = doc.querySelector('[data-fire-window="12h"]');
         assert(period12Label.lastElementChild.textContent === "12h" &&
           period12Label.title.includes("6h até menos de 12h"),
@@ -227,22 +538,66 @@
         const addLayer = doc.getElementById("layers-add");
         await waitFor(() => !addLayer.disabled);
         addLayer.click();
-        assert(!catalog.hidden && catalog.parentElement === layers &&
+        assert(!catalog.hidden && catalog.parentElement === doc.body &&
           addLayer.getAttribute("aria-expanded") === "true" &&
           doc.activeElement !== doc.getElementById("layers-search"),
-        "No celular, o catálogo deve flutuar no gerenciador sem abrir o teclado.");
+        "No celular, o catálogo deve abrir sem abrir o teclado.");
+        await waitFor(() => catalog.getAnimations().every((animation) => animation.playState === "finished"));
+        const mapArea = doc.querySelector(".map-area");
+        const assertCatalogBounds = () => {
+          const catalogRect = catalog.getBoundingClientRect();
+          const mapRect = mapArea.getBoundingClientRect();
+          assert(Math.abs(catalogRect.top - mapRect.bottom) <= 1 &&
+            Math.abs(catalogRect.bottom - win.innerHeight) <= 1,
+          "O catálogo deve começar na borda inferior do mapa, sem cobri-lo.");
+        };
+        assertCatalogBounds();
+        doc.documentElement.style.scrollBehavior = "auto";
+        win.scrollTo(0, 0);
+        await waitFor(() => win.scrollY === 0 &&
+          Math.abs(catalog.getBoundingClientRect().top - mapArea.getBoundingClientRect().bottom) <= 1);
+        assertCatalogBounds();
+        const expandedMapBottom = mapArea.getBoundingClientRect().bottom;
+        win.scrollTo(0, 400);
+        await waitFor(() => mapArea.getBoundingClientRect().bottom < expandedMapBottom - 1 &&
+          Math.abs(catalog.getBoundingClientRect().top - mapArea.getBoundingClientRect().bottom) <= 1);
+        assertCatalogBounds();
+        const compactMapBottom = mapArea.getBoundingClientRect().bottom;
+        win.scrollTo(0, 0);
+        await waitFor(() => win.scrollY === 0 && mapArea.getBoundingClientRect().bottom > compactMapBottom + 1 &&
+          Math.abs(catalog.getBoundingClientRect().top - mapArea.getBoundingClientRect().bottom) <= 1);
+        doc.documentElement.style.removeProperty("scroll-behavior");
+        const catalogHeader = catalog.querySelector(".layers-catalog-header");
+        const closeCatalog = doc.getElementById("layers-catalog-close");
+        const headerTop = catalogHeader.getBoundingClientRect().top;
+        assert(closeCatalog.getBoundingClientRect().width >= 44 && closeCatalog.getBoundingClientRect().height >= 44,
+          "O catálogo deve oferecer um botão de fechar amplo.");
+        catalog.scrollTop = catalog.scrollHeight;
+        assert(catalog.scrollTop > 0 && Math.abs(catalogHeader.getBoundingClientRect().top - headerTop) <= 1,
+          "O título e o X devem permanecer fixos ao rolar o catálogo.");
+        const closeRect = closeCatalog.getBoundingClientRect();
+        assert(doc.elementFromPoint(closeRect.left + closeRect.width / 2, closeRect.top + closeRect.height / 2) === closeCatalog,
+          "O botão de fechar deve permanecer acessível após a rolagem.");
         const catalogGrid = catalog.querySelector(".layers-catalog-items");
         assert(win.getComputedStyle(catalogGrid).gridTemplateColumns.split(" ").length === 3 &&
           catalogGrid.scrollWidth <= catalogGrid.clientWidth,
         "Os cartões devem caber em três colunas no catálogo móvel.");
-        doc.getElementById("layers-catalog-close").click();
-        assert(catalog.hidden && addLayer.getAttribute("aria-expanded") === "false",
+        closeCatalog.click();
+        assert(catalog.hidden && catalog.parentElement === layers && addLayer.getAttribute("aria-expanded") === "false",
           "O X deve fechar o catálogo no celular.");
         addLayer.click();
         doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"]').click();
         await waitFor(() => doc.querySelector('.layer-card[data-layer-id="sentinel2"]'));
-        assert(doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"] .layers-catalog-state').textContent === "Adicionada",
-          "O catálogo móvel deve indicar a camada adicionada.");
+        const sentinelItem = () => doc.querySelector('.layers-catalog-item[data-layer-id="sentinel2"]');
+        assert(sentinelItem().getAttribute("aria-pressed") === "true" && !sentinelItem().disabled &&
+          sentinelItem().querySelector(".layers-catalog-state").textContent === "Adicionada · Remover",
+        "O catálogo móvel deve indicar a camada adicionada e permitir removê-la.");
+        sentinelItem().click();
+        assert(!catalog.hidden && !doc.querySelector('.layer-card[data-layer-id="sentinel2"]') &&
+          sentinelItem().getAttribute("aria-pressed") === "false",
+        "Um segundo toque no celular deve remover a camada sem fechar o catálogo.");
+        sentinelItem().click();
+        await waitFor(() => doc.querySelector('.layer-card[data-layer-id="sentinel2"]'));
         const sentinelCard = doc.querySelector('.layer-card[data-layer-id="sentinel2"]');
         const sentinelStatus = doc.getElementById("sentinel-map-status");
         assert(!sentinelStatus.hidden && sentinelStatus.textContent.includes("fora da escala") &&
@@ -379,10 +734,14 @@
         assert(win.getComputedStyle(toggle).backgroundColor === win.getComputedStyle(selectedMode).backgroundColor &&
           win.getComputedStyle(doc.getElementById("layers-add")).backgroundColor === win.getComputedStyle(selectedMode).backgroundColor,
         "Os controles do gerenciador devem usar o mesmo vermelho do painel territorial.");
+        const locateRect = doc.getElementById("locate-user").getBoundingClientRect();
+        const exportRect = doc.getElementById("export-geopdf").getBoundingClientRect();
         assert(buttonRect.width === 44 && buttonRect.height === 44 &&
           win.getComputedStyle(toggle).borderRadius === "50%" &&
-          Math.abs(buttonRect.top + buttonRect.height / 2 - (mapRect.top + mapRect.height / 2)) < 1,
-        "O botão desktop deve ser circular e centralizado na altura do mapa.");
+          Math.abs((buttonRect.top + exportRect.bottom) / 2 - (mapRect.top + mapRect.height / 2)) < 1 &&
+          Math.abs(locateRect.top - buttonRect.bottom - 14) < 1 &&
+          Math.abs(exportRect.top - locateRect.bottom - 12) < 1,
+        "Os botões desktop devem manter o espaçamento e formar um grupo centralizado na altura do mapa.");
         toggle.click();
         assert(doc.getElementById("map-legend-panel").hidden,
           "O painel de legendas deve ficar oculto com o gerenciador desktop aberto.");
@@ -507,6 +866,11 @@
           doc.getElementById("distribution-territory-expected").textContent === "—" &&
           doc.querySelectorAll("#distribution-daily-values tbody tr").length === 0,
         "Sem veredito, os valores devem ser identificados e as células ocultadas.");
+        const mapHint = doc.getElementById("map-hint");
+        mapHint.nextElementSibling.click();
+        win.dispatchEvent(new win.Event("resize"));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert(mapHint.hidden, "Um aviso fechado não deve reaparecer ao redesenhar o mapa.");
         doc.querySelector('#anomaly-panel [data-days="1"]').click();
         await waitFor(() => doc.getElementById("distribution-verdict").textContent === "Indisponível");
         assert(doc.getElementById("load-status").textContent.includes("Período ou métricas") &&

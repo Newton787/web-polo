@@ -9,14 +9,15 @@
   <link rel="icon" href="./assets/img/polo-amazonia-icon.png?v=2" type="image/png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
-  <link rel="stylesheet" href="./assets/css/style.css?v=125">
+  <link rel="stylesheet" href="./assets/css/style.css?v=151">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.12.1/proj4.js"
     integrity="sha384-eCfO4pOi+VsP6z/nsQni5JF69AVBgkaI2kwPfFh+J64UMLNVDIBVvowHHM9Q62TF" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"
     integrity="sha384-T/4KgSWuZEPozpPz7rnnp/5lDSnpY1VPJCojf1S81uTHS1E38qgLfMgVsAeRCWc4" crossorigin="anonymous"></script>
-  <script type="module" src="./assets/js/map.js?v=130"></script>
+  <script defer src="./assets/js/welcome.js?v=1"></script>
+  <script type="module" src="./assets/js/map.js?v=160"></script>
 </head>
 <body>
   <header class="topbar">
@@ -56,7 +57,8 @@
             <div class="layers-catalog-content">
               <label class="layers-search-label" for="layers-search">Buscar camada</label>
               <input id="layers-search" class="layers-search" type="search" placeholder="Buscar camada…">
-              <p class="layers-help">Miniaturas GOES-19: exemplos de 10/12/2026, 18h20 UTC (NASA GIBS / NOAA). As miniaturas Sentinel-2 e vento são ilustrativas; nenhuma representa dados atuais. As demais ilustrações são esquemáticas.</p>
+              <p class="layers-help">Miniaturas estáticas: MODIS e VIIRS de 10/12/2026; GOES-19 de 10/12/2026, 18h20 UTC (NASA GIBS / NOAA); vento GFS/NOAA de 11/12/2026, 15h UTC. Sentinel-2 é ilustrativa. Nenhuma representa condições atuais.</p>
+              <p class="layers-help">Bases: © 2026 Esri e seus licenciadores. Imagem: Esri, Vantor, Earthstar Geographics e comunidade GIS. Ruas: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, colaboradores do <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> e comunidade GIS. Vias e rótulos: Esri, HERE, Garmin, colaboradores do OpenStreetMap e comunidade GIS.</p>
               <p id="layers-catalog-status" class="layers-status" aria-hidden="true"></p>
               <div id="layers-catalog-items"></div>
               <p id="layers-search-empty" class="layers-help" hidden>Nenhuma camada encontrada.</p>
@@ -73,13 +75,33 @@
           </svg>
         </button>
       </div>
+      <button type="button" id="locate-user" class="locate-user" aria-label="Mostrar minha localização no mapa" aria-describedby="location-status" title="Mostrar minha localização no mapa">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="7"></circle>
+          <circle cx="12" cy="12" r="2"></circle>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+        </svg>
+      </button>
+      <button type="button" id="export-geopdf" class="export-geopdf" aria-label="Exportar mapa visível em PDF georreferenciado" aria-describedby="geopdf-status" title="Exportar mapa visível em PDF georreferenciado">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 3h8l4 4v14H6zM14 3v5h5M12 11v6m-3-3 3 3 3-3"></path>
+        </svg>
+      </button>
+      <button type="button" id="mobile-selection-clear" class="mobile-selection-clear" aria-label="Limpar seleção territorial" title="Limpar seleção territorial" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 5l14 14M19 5 5 19"></path>
+        </svg>
+      </button>
+      <span id="mobile-selection-status" class="layers-visually-hidden" role="status" aria-live="polite"></span>
       <div class="map-heading"><strong id="map-place">Amazônia Legal</strong><span id="map-description">Focos de calor · limites simplificados</span><span id="goes-map-clock" class="goes-map-clock" aria-label="Horário do quadro GOES" tabindex="0" hidden></span></div>
       <div class="map-overlays">
         <div class="map-alerts">
-          <div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div>
-          <div id="navigation-error" class="tile-status navigation-error" role="alert" hidden></div>
-          <div id="map-hint" class="map-hint" role="status" hidden></div>
-          <div id="sentinel-map-status" class="map-hint" role="status" hidden></div>
+          <div class="map-alert map-alert-error"><div id="tile-status" class="tile-status" role="status" hidden>Alguns blocos do mapa de base não carregaram. Verifique a conexão.</div><button type="button" class="map-alert-close" aria-label="Fechar aviso do mapa de base">×</button></div>
+          <div class="map-alert map-alert-error"><div id="navigation-error" class="tile-status navigation-error" role="alert" hidden></div><button type="button" class="map-alert-close" aria-label="Fechar aviso de navegação">×</button></div>
+          <div class="map-alert"><div id="location-status" class="map-hint" role="status" aria-live="polite" hidden></div><button type="button" class="map-alert-close" aria-label="Fechar aviso de localização">×</button></div>
+          <div class="map-alert"><div id="geopdf-status" class="map-hint" role="status" aria-live="polite" hidden></div><button type="button" class="map-alert-close" aria-label="Fechar aviso de exportação">×</button></div>
+          <div class="map-alert"><div id="map-hint" class="map-hint" role="status" hidden></div><button type="button" class="map-alert-close" aria-label="Fechar aviso da análise">×</button></div>
+          <div class="map-alert"><div id="sentinel-map-status" class="map-hint" role="status" hidden></div><button type="button" class="map-alert-close" aria-label="Fechar aviso da camada Sentinel-2">×</button></div>
         </div>
         <div id="map-legend-panel" class="map-legend-panel">
           <div id="map-legend-tabs" class="map-legend-tabs" role="tablist" aria-label="Legendas das camadas" hidden></div>
@@ -87,11 +109,11 @@
             <div id="territorial-map-legends">
               <section id="fire-map-legend" class="fire-map-legend" aria-labelledby="fire-legend-heading">
                 <h2 id="fire-legend-heading"><span>IDADE DA DETECÇÃO · FAIXAS EXCLUSIVAS</span><span class="legend-scroll-hint" aria-hidden="true">Deslize →</span></h2>
-                <ul class="fire-legend" tabindex="0" aria-label="Faixas de idade da detecção. Deslize ou use as setas para visualizar todas.">
-                  <li><i class="age-6h"></i>Menos de 6h</li><li><i class="age-12h"></i>6h a menos de 12h</li>
-                  <li><i class="age-24h"></i>12h a menos de 24h</li><li><i class="age-3d"></i>1d a menos de 3d</li>
-                  <li><i class="age-7d"></i>3d a menos de 7d</li><li><i class="age-15d"></i>7d a menos de 15d</li>
-                  <li><i class="age-30d"></i>15d a menos de 30d</li><li><i class="age-90d"></i>30d a menos de 90d</li>
+                <ul class="fire-legend" tabindex="0" aria-label="Faixas de idade da detecção. Ative ou desative cada faixa; deslize ou use as setas para visualizar todas.">
+                  <li><button type="button" data-fire-band="6h" aria-pressed="true"><i class="age-6h" aria-hidden="true"></i>Menos de 6h</button></li><li><button type="button" data-fire-band="12h" aria-pressed="true"><i class="age-12h" aria-hidden="true"></i>6h a menos de 12h</button></li>
+                  <li><button type="button" data-fire-band="24h" aria-pressed="true"><i class="age-24h" aria-hidden="true"></i>12h a menos de 24h</button></li><li><button type="button" data-fire-band="3d" aria-pressed="true"><i class="age-3d" aria-hidden="true"></i>1d a menos de 3d</button></li>
+                  <li><button type="button" data-fire-band="7d" aria-pressed="true"><i class="age-7d" aria-hidden="true"></i>3d a menos de 7d</button></li><li><button type="button" data-fire-band="15d" aria-pressed="true"><i class="age-15d" aria-hidden="true"></i>7d a menos de 15d</button></li>
+                  <li><button type="button" data-fire-band="30d" aria-pressed="true"><i class="age-30d" aria-hidden="true"></i>15d a menos de 30d</button></li><li><button type="button" data-fire-band="90d" aria-pressed="true"><i class="age-90d" aria-hidden="true"></i>30d a menos de 90d</button></li>
                 </ul>
               </section>
               <section id="anomaly-map-legend" class="fire-map-legend map-legend-inline anomaly-map-legend" tabindex="0" aria-label="Legenda experimental da distribuição de focos. Deslize ou use as setas para visualizar toda a legenda." hidden>
@@ -105,6 +127,21 @@
                 <span><i class="thermal-active"></i> Ativa na hora mais recente</span>
                 <span><i class="thermal-inactive"></i> Sem detecção na hora mais recente · mais transparente conforme a idade</span>
                 <span class="map-legend-note"><b aria-hidden="true">⚠</b> Nota: Indica áreas com temperatura de superfície elevada, NÃO focos de calor/queimadas individuais.</span>
+              </section>
+              <section id="priority-map-legend" class="fire-map-legend map-legend-inline" tabindex="0" aria-label="Legenda das áreas prioritárias" hidden>
+                <h2>ÁREAS PRIORITÁRIAS · EXPERIMENTAL</h2>
+                <ul class="fire-legend"><li><button type="button" id="priority-legend-toggle" aria-pressed="true"><i class="priority-legend-mark" aria-hidden="true"></i> Perímetro de atenção</button></li></ul>
+                <span class="priority-age-legend" role="list" aria-label="Faixas de idade dos focos em relação ao mais recente da área">
+                  <span role="listitem" aria-label="1: 0 a menos de 24 horas"><i class="priority-age-swatch" data-priority-day="1" aria-hidden="true"></i>1</span>
+                  <span role="listitem" aria-label="2: 24 a menos de 48 horas"><i class="priority-age-swatch" data-priority-day="2" aria-hidden="true"></i>2</span>
+                  <span role="listitem" aria-label="3: 48 a menos de 72 horas"><i class="priority-age-swatch" data-priority-day="3" aria-hidden="true"></i>3</span>
+                  <span role="listitem" aria-label="4: 72 a menos de 96 horas"><i class="priority-age-swatch" data-priority-day="4" aria-hidden="true"></i>4</span>
+                  <span role="listitem" aria-label="5: 96 a menos de 120 horas"><i class="priority-age-swatch" data-priority-day="5" aria-hidden="true"></i>5</span>
+                  <span role="listitem" aria-label="6: 120 a menos de 144 horas"><i class="priority-age-swatch" data-priority-day="6" aria-hidden="true"></i>6</span>
+                  <span role="listitem" aria-label="7: 144 a menos de 168 horas"><i class="priority-age-swatch" data-priority-day="7" aria-hidden="true"></i>7</span>
+                </span>
+                <span class="map-legend-note">Faixas de 24h antes do foco mais recente da área. Aro ilustrativo de 375 m; aproxime para ler os números.</span>
+                <span class="map-legend-note">Não representa perímetro de incêndio nem ausência de fogo fora das áreas.</span>
               </section>
             </div>
             <div id="layer-map-legend" class="map-layer-legend" hidden></div>
@@ -155,6 +192,56 @@
           <button type="button" id="mode-fires" class="active" aria-pressed="true">Focos de calor</button>
           <button type="button" id="mode-thermal" aria-pressed="false">Anomalia&nbsp;térmica<br>GOES-19</button>
           <button type="button" id="mode-anomaly" aria-pressed="false">Anomalia Focos de calor</button>
+          <button type="button" id="mode-priority" aria-pressed="false">Áreas prioritárias</button>
+        </div>
+        <div id="priority-panel" hidden>
+          <details class="fire-info priority-info">
+            <summary aria-label="Informações sobre áreas prioritárias">info</summary>
+            <p>Áreas prioritárias são regiões estratégicas definidas pela alta recorrência e agrupamento de focos de calor, concentrando grande parte das ocorrências de um estado ou município. Não representam perímetros nem o total de incêndios; trata-se de um dado regional experimental em que a tendência indica apenas a variação das detecções.</p>
+            <p>O método atual não mede a proporção de focos de cada estado ou município nem exige detecções em vários dias.</p>
+          </details>
+          <section class="control-section" aria-labelledby="priority-list-heading">
+            <div class="section-title"><h2 id="priority-list-heading">ÁREAS IDENTIFICADAS</h2><span id="priority-count"></span></div>
+            <p class="priority-list-note">Áreas que intersectam a seleção territorial. Os focos e gráficos referem-se ao envoltório inteiro, não somente à parte dentro do território. Linha: focos por dia, do mais antigo ao mais recente; escala individual, não indica risco.</p>
+            <p id="priority-status" class="status-message" role="status" aria-live="polite">Selecione a análise para carregar as áreas.</p>
+            <div id="priority-list" class="territory-list" aria-label="Áreas prioritárias"></div>
+            <p id="priority-detail-status" class="status-message" role="status">Selecione uma área no mapa ou na lista.</p>
+          </section>
+          <div id="priority-detail-storage" hidden>
+          <section id="priority-detail-section" aria-labelledby="priority-detail-heading">
+            <div class="section-title"><h2 id="priority-detail-heading">EVOLUÇÃO DA ÁREA</h2><span>UTC</span></div>
+            <div id="priority-detail" hidden>
+              <p id="priority-foci-status" class="status-message" role="status" aria-live="polite"></p>
+              <details id="priority-age-details" class="trend-details" hidden>
+                <summary>Ver focos por faixa relativa</summary>
+                <table>
+                  <caption>Idade em relação ao foco mais recente da área</caption>
+                  <thead><tr><th scope="col">Número</th><th scope="col">Intervalo</th><th scope="col">Focos</th></tr></thead>
+                  <tbody id="priority-age-values"></tbody>
+                </table>
+              </details>
+              <div id="priority-trend" class="status-message"></div>
+              <div class="trend-legend priority-chart-legend"><span><i class="trend-daily"></i>Focos diários · UTC</span></div>
+              <div id="priority-chart" class="priority-chart" aria-hidden="true"></div>
+              <details class="trend-details priority-chart-details">
+                <summary>Ver informações do gráfico</summary>
+                <div class="priority-table-scroll"><table>
+                <caption>Focos e potência radiativa por dia UTC</caption>
+                <thead><tr><th scope="col">Dia</th><th scope="col">Focos</th><th scope="col">FRP mediana (MW)</th><th scope="col">FRP soma (MW)</th><th scope="col">Com FRP</th></tr></thead>
+                <tbody id="priority-daily"></tbody>
+                </table></div>
+                <p id="priority-frp-note" class="subtle"></p>
+              </details>
+            </div>
+            <details class="fire-info">
+              <summary>Como interpretar</summary>
+              <p>As áreas usam kernel de 22 km e envoltório convexo; exigem três grupos separados de células válidas de 5 km, cada célula com pelo menos 10 focos. A área em hectares é aproximada e corresponde ao envoltório, não à área queimada. Os focos das estatísticas estão no envoltório; áreas sobrepostas podem contar o mesmo foco.</p>
+              <p>O perímetro é fixo para calcular os sete dias exibidos, mas pode mudar a cada atualização. Os números das áreas não identificam o mesmo local entre atualizações.</p>
+              <p>A evolução compara três dias UTC completos com os três anteriores: variação acima de 20% é aumento, abaixo de −20% é redução; entre os limites é estável. Quando a base é zero e surgem focos, a atividade é nova.</p>
+              <p>FRP é a potência radiativa das detecções disponíveis, não área queimada. Falhas, nuvens, passagem dos satélites e atrasos afetam a detecção; zero registros não garante ausência de fogo. Resultado não validado para despacho.</p>
+            </details>
+          </section>
+          </div>
         </div>
         <div id="thermal-panel" hidden>
           <details class="thermal-data-info">
@@ -306,6 +393,11 @@
               <p>O ranking conta focos da série de referência atribuídos pelo centro da grade de 5 km. Os valores individuais podem se sobrepor; na seleção múltipla, cada célula fina é contada uma vez.</p>
               <p>As células destacadas e o veredito são regionais, não uma classificação do território selecionado.</p>
             </details>
+            <details id="priority-territory-info" class="fire-info" hidden>
+              <summary>Sobre as áreas por território</summary>
+              <p>Conta os envoltórios prioritários que intersectam cada território, inclusive na borda. A mesma área pode aparecer em vários territórios; no total da seleção é contada apenas uma vez.</p>
+              <p>Os cruzamentos usam limites completos. Os focos e gráficos de cada cartão referem-se ao envoltório inteiro e não apenas à parte dentro do território.</p>
+            </details>
           </section>
           <section class="control-section" aria-labelledby="trend-heading">
             <div class="section-title"><h2 id="trend-heading">EVOLUÇÃO DOS FOCOS</h2><span>30 DIAS</span></div>
@@ -433,10 +525,32 @@
       </div>
       </div>
       <footer class="sidebar-footer">
+        <button type="button" id="welcome-open" class="welcome-reopen" aria-haspopup="dialog">Sobre o POLO</button>
         <button type="button" id="creator-open" aria-haspopup="dialog">Desenvolvido por <strong>Newton C. Monteiro</strong> · Engenheiro Florestal &amp; Geotecnologias (newtongeo.com.br)</button>
       </footer>
     </aside>
   </main>
+  <dialog id="welcome-dialog" class="welcome-dialog" aria-labelledby="welcome-title">
+    <div class="welcome-header">
+      <img class="welcome-emblem" src="./assets/img/polo-amazonia-icon.png" alt="" width="58" height="58">
+      <div>
+        <span class="welcome-eyebrow">MONITORAMENTO DA AMAZÔNIA LEGAL</span>
+        <h1 id="welcome-title" tabindex="-1" autofocus>Boas-vindas ao POLO Amazônia</h1>
+      </div>
+    </div>
+    <p class="welcome-lead">Monitoramento orbital de focos de calor, anomalias térmicas e inteligência territorial em tempo quase real na Amazônia Legal.</p>
+    <p class="welcome-description">Criado originalmente em abril de 2021 como um plugin de código aberto para QGIS, o POLO evoluiu para uma plataforma web interativa dedicada ao acompanhamento da dinâmica do fogo nos nove estados da Amazônia Legal. O sistema integra detecções de focos de calor do INPE (satélites NOAA-20 e NOAA-21) e observações contínuas de anomalias térmicas do satélite geoestacionário GOES-19 (NOAA), cruzando esses registros com municípios, Unidades de Conservação e Terras Indígenas para apoiar pesquisadores, brigadistas, gestores públicos, jornalistas e a sociedade.</p>
+    <div class="welcome-notice">
+      <strong>Informação para apoiar a análise</strong>
+      <p>Os dados são provisórios e podem ter atrasos, lacunas ou revisões. Nuvens e outras limitações afetam as observações; ausência de detecção não comprova ausência de fogo. Consulte também os órgãos competentes.</p>
+    </div>
+    <p class="welcome-credit">Desenvolvido por <strong>Newton C. Monteiro</strong> · Engenheiro Florestal &amp; Geotecnologias</p>
+    <div class="welcome-actions">
+      <label><input id="welcome-skip" type="checkbox"> Não mostrar novamente</label>
+      <p id="welcome-status" class="welcome-status" role="status" hidden></p>
+      <button id="welcome-close" type="button">Explorar o mapa <span aria-hidden="true">→</span></button>
+    </div>
+  </dialog>
   <dialog id="creator-dialog" class="creator-dialog" aria-labelledby="creator-title">
     <form method="dialog" class="creator-close-form">
       <button type="submit" class="creator-close" aria-label="Fechar apresentação" autofocus>×</button>

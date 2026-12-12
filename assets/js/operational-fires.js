@@ -109,6 +109,7 @@ export function initOperationalFires(map, L) {
   let data;
   let distributionData = null;
   let thermalFeatures = null;
+  let priorityFeatures = null;
   let annualData;
   let historicalData;
   let periodData;
@@ -134,13 +135,103 @@ export function initOperationalFires(map, L) {
   let municipalityScope = null;
   let parentStateScope = null;
   let parentStateName = null;
-  const navigationStates = { fires: null, anomaly: null, thermal: null };
+  const navigationStates = { fires: null, anomaly: null, thermal: null, priority: null };
   let selectionVersion = 0;
   let selectedEntries = [];
   let menuTrigger;
   let browseKind = null;
   let ucSphereFilter = null;
   let popupTime = null;
+  const mobileLayout = window.matchMedia("(max-width: 800px)");
+  const mobileClear = $("mobile-selection-clear");
+  const mobileStatus = $("mobile-selection-status");
+  const mapContainer = map.getContainer();
+  const mobileTerritories = new WeakMap();
+  let mobileSelectionKind = null;
+  let mobileHold = null;
+  let suppressHeldClick = false;
+
+  function cancelMobileHold() {
+    if (mobileHold) clearTimeout(mobileHold.timer);
+    mobileHold = null;
+  }
+
+  function endMobileSelection() {
+    cancelMobileHold();
+    mobileSelectionKind = null;
+    mobileClear.hidden = true;
+    mobileStatus.textContent = "";
+  }
+
+  function registerMobileTerritory(layer, kind, id) {
+    layer.on("add", () => {
+      const element = layer.getElement();
+      if (element) mobileTerritories.set(element, { kind, id });
+    });
+  }
+
+  function selectMobileTerritory(kind, id, first = false) {
+    const ids = first ? new Set() : new Set(selection.ids);
+    if (!first && ids.has(id)) return;
+    ids.add(id);
+    mobileSelectionKind = kind;
+    selectAreas(kind, ids, { mobileMulti: true });
+    if (selection.kind !== kind || !selection.ids.has(id)) {
+      endMobileSelection();
+      return;
+    }
+    mobileClear.hidden = false;
+    mobileStatus.textContent = `Seleção múltipla de ${categoryNames[kind].toLocaleLowerCase("pt-BR")} ativa. Toque em outros territórios ou limpe a seleção.`;
+  }
+
+  mapContainer.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" || !mobileLayout.matches) return;
+    suppressHeldClick = false;
+    if (mobileHold || !event.isPrimary) { cancelMobileHold(); return; }
+    const territory = mobileTerritories.get(event.target);
+    if (!territory) return;
+    const hold = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: null };
+    mobileHold = hold;
+    hold.timer = setTimeout(() => {
+      if (mobileHold !== hold) return;
+      suppressHeldClick = true;
+      selectMobileTerritory(territory.kind, territory.id, true);
+      if (mobileSelectionKind && navigator.vibrate) navigator.vibrate(30);
+    }, 550);
+  }, true);
+  window.addEventListener("pointermove", (event) => {
+    if (mobileHold?.id === event.pointerId &&
+        Math.hypot(event.clientX - mobileHold.x, event.clientY - mobileHold.y) > 10) cancelMobileHold();
+  }, true);
+  for (const type of ["pointerup", "pointercancel"]) {
+    window.addEventListener(type, (event) => {
+      if (mobileHold?.id === event.pointerId) cancelMobileHold();
+    }, true);
+  }
+  mapContainer.addEventListener("click", (event) => {
+    if (!suppressHeldClick) return;
+    suppressHeldClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  mapContainer.addEventListener("contextmenu", (event) => {
+    if (mobileLayout.matches && mobileHold && mobileTerritories.has(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  mobileClear.addEventListener("click", () => {
+    endMobileSelection();
+    selectAmazonia(false);
+  });
+  mobileLayout.addEventListener("change", () => {
+    if (!mobileLayout.matches && mobileSelectionKind) {
+      endMobileSelection();
+      if (municipalityScope?.size && (selection.kind === "estados" || selection.kind === "municipios")) {
+        showMunicipalities(municipalityScope, ++selectionVersion, new Set());
+      }
+    }
+  });
 
   function reportNavigationError(message) {
     navigationError.textContent = message;
@@ -480,6 +571,7 @@ export function initOperationalFires(map, L) {
 
   function renderTerritory(counts, selectedCount, sensorCounts, thermalCounts = null) {
     const available = mode === "thermal" ? thermalFeatures !== null :
+      mode === "priority" ? priorityFeatures !== null :
       mode === "anomaly" ? distributionData !== null : Boolean(data);
     $("territory-total").textContent = data || !selectedBands.size ? formatNumber.format(selectedEntries.length) : "—";
     for (const sensor of ["NOAA-20", "NOAA-21"]) {
@@ -498,7 +590,8 @@ export function initOperationalFires(map, L) {
         : null;
     $("map-place").textContent = nestedName || (browseKind ? categoryNames[browseKind] : selection.mapName);
     const description = mode === "fires" ? "Focos de calor · limites simplificados" :
-      mode === "thermal" ? "Anomalia térmica · GOES-19" : "Distribuição experimental · região inteira";
+      mode === "thermal" ? "Anomalia térmica · GOES-19" :
+        mode === "priority" ? "Áreas prioritárias · experimental" : "Distribuição experimental · região inteira";
     $("map-description").textContent = description;
     $("mobile-map-description").textContent = description;
     const list = $("territory-list");
@@ -512,7 +605,9 @@ export function initOperationalFires(map, L) {
       (!stateSelection || browseKind || parentStateScope || item.uf === stateSelection.id) &&
       (!parentStateScope || areaInStateScope(kind, item, parentStateScope)) &&
       (selection.kind !== kind || selection.ids.has(item.id)) &&
-      (kind !== "ucs" || !ucSphereFilter || item.esfera === ucSphereFilter));
+      (kind !== "ucs" || !ucSphereFilter || item.esfera === ucSphereFilter) &&
+      (mode !== "priority" || !available || kind === "estados" ||
+        (!browseKind && selection.kind === kind) || (counts[kind].get(item.id) || 0) > 0));
     items.sort((a, b) => {
       if (mode === "thermal") {
         const activeDifference = (thermalCounts[kind].get(b.id) || 0) - (thermalCounts[kind].get(a.id) || 0);
@@ -520,7 +615,8 @@ export function initOperationalFires(map, L) {
       }
       return (counts[kind].get(b.id) || 0) - (counts[kind].get(a.id) || 0) || a.nome.localeCompare(b.nome, "pt-BR");
     });
-    const unit = mode === "thermal" ? (selectedCount === 1 ? "anomalia" : "anomalias") : (selectedCount === 1 ? "foco" : "focos");
+    const unit = mode === "priority" ? (selectedCount === 1 ? "área prioritária" : "áreas prioritárias") :
+      mode === "thermal" ? (selectedCount === 1 ? "anomalia" : "anomalias") : (selectedCount === 1 ? "foco" : "focos");
     $("territory-list-summary").textContent = `${formatNumber.format(items.length)} ${items.length === 1 ? "território" : "territórios"} · ${available ? formatNumber.format(selectedCount) : "—"} ${unit}`;
     list.style.setProperty("--rank-width", `${Math.max(2, String(items.length).length)}ch`);
     const maxCount = items.reduce((max, item) => Math.max(max, counts[kind].get(item.id) || 0), 0);
@@ -587,7 +683,7 @@ export function initOperationalFires(map, L) {
         button.style.setProperty("--bar-width", `${maxCount ? 100 * value / maxCount : 0}%`);
       }
       button.setAttribute("aria-label", `${name.textContent}: ${available
-        ? `posição ${index + 1}, ${count.textContent} ${mode === "thermal" ? (value === 1 ? "anomalia" : "anomalias") : (value === 1 ? "foco" : "focos")}${breakdown}, ${selectedCount ? `${percent.textContent} ${mode === "thermal" ? "das anomalias" : "dos focos"} na seleção` : "percentual indisponível"}`
+        ? `posição ${index + 1}, ${count.textContent} ${mode === "priority" ? (value === 1 ? "área prioritária" : "áreas prioritárias") : mode === "thermal" ? (value === 1 ? "anomalia" : "anomalias") : (value === 1 ? "foco" : "focos")}${breakdown}, ${selectedCount ? `${percent.textContent} ${mode === "priority" ? "das áreas prioritárias" : mode === "thermal" ? "das anomalias" : "dos focos"} na seleção` : "percentual indisponível"}`
         : "dados indisponíveis"}.`);
       button.append(position, name, values, track);
       button.addEventListener("click", (event) => selectAreaFromInteraction(kind, item.id, event.shiftKey));
@@ -1038,6 +1134,17 @@ export function initOperationalFires(map, L) {
           }
         }
       }
+    } else if (mode === "priority") {
+      rankingCounts = Object.fromEntries(areaKinds.map((kind) => [kind, new Map()]));
+      rankingTotal = 0;
+      for (const feature of priorityFeatures || []) {
+        const areas = priorityScopedAreas(feature.properties);
+        if (!matchesSelection(areas)) continue;
+        rankingTotal++;
+        for (const kind of areaKinds) {
+          for (const id of areas[kind]) rankingCounts[kind].set(id, (rankingCounts[kind].get(id) || 0) + 1);
+        }
+      }
     }
     renderTerritory(rankingCounts, rankingTotal, sensorCounts, thermalCounts);
     renderPeriodCounts();
@@ -1055,6 +1162,20 @@ export function initOperationalFires(map, L) {
     if (!stateScope && !browseKind && selection.kind !== "amazonia" &&
         !areas[selection.kind].some((id) => selection.ids.has(id))) return false;
     return !ucSphereFilter || matchesUcSphere(areas);
+  }
+
+  function priorityScopedAreas(properties) {
+    const scope = parentStateScope || (browseKind && selection.kind === "estados" ? selection.ids : null);
+    if (!scope) return properties.areas;
+    const areas = Object.fromEntries(areaKinds.map((kind) => [kind, []]));
+    for (const state of scope) {
+      const membership = properties.areas_por_estado[state];
+      if (!membership) continue;
+      areas.estados.push(state);
+      for (const kind of STATE_CROSS_KINDS) areas[kind].push(...membership[kind]);
+    }
+    for (const kind of STATE_CROSS_KINDS) areas[kind] = [...new Set(areas[kind])];
+    return areas;
   }
 
   function stateStyle(feature) {
@@ -1165,7 +1286,8 @@ export function initOperationalFires(map, L) {
     }
   }
 
-  function setSelection(kind, ids, name, zoomIds = null, mapName = name, scopeStateIds = null, scopeName = null) {
+  function setSelection(kind, ids, name, zoomIds = null, mapName = name, scopeStateIds = null, scopeName = null, preserveMobileSelection = false) {
+    if (mobileSelectionKind && !preserveMobileSelection) endMobileSelection();
     clearNavigationError();
     browseKind = null;
     if (kind !== "ucs") ucSphereFilter = null;
@@ -1210,12 +1332,19 @@ export function initOperationalFires(map, L) {
         pane: "territoryPane",
         filter: (feature) => stateIds.has(feature.properties.abbrev_state),
         style: municipalityStyle,
-        onEachFeature: (feature, layer) => layer.on("click", (event) => {
-          L.DomEvent.stopPropagation(event.originalEvent);
-          if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
-            selectAreaFromInteraction("municipios", String(feature.properties.code_muni), event.originalEvent.shiftKey);
-          }
-        }),
+        onEachFeature: (feature, layer) => {
+          const id = String(feature.properties.code_muni);
+          registerMobileTerritory(layer, "municipios", id);
+          layer.on("click", (event) => {
+            L.DomEvent.stopPropagation(event.originalEvent);
+            if (mobileSelectionKind) {
+              if (mobileSelectionKind === "municipios") selectMobileTerritory("municipios", id);
+              else mobileStatus.textContent = "Limpe a seleção de estados antes de selecionar municípios.";
+            } else if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
+              selectAreaFromInteraction("municipios", id, event.originalEvent.shiftKey);
+            }
+          });
+        },
       }).addTo(map);
       if (!municipalityLayer.getLayers().length) throw new Error("Nenhum limite municipal encontrado para os estados selecionados.");
       territoryStatus.textContent = "Selecione um município no mapa ou na lista.";
@@ -1292,7 +1421,7 @@ export function initOperationalFires(map, L) {
     map.fitBounds(bounds, { padding: [20, 20] });
   }
 
-  function selectAreas(kind, ids) {
+  function selectAreas(kind, ids, { mobileMulti = false } = {}) {
     const nestedStateIds = kind === "estados" ? null : activeStateScope();
     const nestedStateLabel = nestedStateIds ? activeStateName(nestedStateIds) : null;
     const items = catalog[kind].filter((item) => ids.has(item.id));
@@ -1302,8 +1431,8 @@ export function initOperationalFires(map, L) {
       reportNavigationError(territoryStatus.textContent);
       return;
     }
-    if (items.length === 1 && kind === "estados") { selectState(items[0].id, true); return; }
-    if (items.length === 1 && kind === "municipios") { selectMunicipality(items[0].id, true); return; }
+    if (!mobileMulti && items.length === 1 && kind === "estados") { selectState(items[0].id, true); return; }
+    if (!mobileMulti && items.length === 1 && kind === "municipios") { selectMunicipality(items[0].id, true); return; }
     let stateIds;
     let parentState = null;
     if (kind === "municipios") {
@@ -1319,17 +1448,23 @@ export function initOperationalFires(map, L) {
       if (stateIds.size === 1) parentState = catalog.estados.find((state) => state.id === items[0].uf);
     }
     const version = ++selectionVersion;
-    if (municipalityLayer) { map.removeLayer(municipalityLayer); municipalityLayer = null; }
+    if (municipalityLayer && (!mobileMulti || kind !== "municipios")) {
+      map.removeLayer(municipalityLayer);
+      municipalityLayer = null;
+    }
     municipalityScope = kind === "municipios" ? stateIds : kind === "estados" ? new Set(ids) : null;
-    stateSelection = nestedStateIds?.size === 1
+    stateSelection = mobileMulti && kind === "estados" && items.length === 1
+      ? { id: items[0].id, name: items[0].nome }
+      : nestedStateIds?.size === 1
       ? { id: [...nestedStateIds][0], name: nestedStateLabel }
       : parentState ? { id: parentState.id, name: parentState.nome } : null;
     territoryStatus.classList.remove("error");
     const name = items.length === 1 ? items[0].nome : `${formatNumber.format(items.length)} ${categoryNames[kind].toLocaleLowerCase("pt-BR")}`;
-    setSelection(kind, ids, name, kind === "ucs" || kind === "tis" ? ids : null, name,
-      nestedStateIds, nestedStateLabel);
+    const mapName = kind === "municipios" && items.length === 1 ? `${name} - ${items[0].uf}` : name;
+    setSelection(kind, ids, name, kind === "ucs" || kind === "tis" ? ids : null, mapName,
+      nestedStateIds, nestedStateLabel, mobileMulti);
     if (kind === "municipios") {
-      showMunicipalities(stateIds, version, new Set(ids));
+      if (!mobileMulti) showMunicipalities(stateIds, version, new Set(ids));
     } else if (kind === "estados") {
       const targets = stateLayer.getLayers().filter((layer) => ids.has(layer.feature.properties.abbrev_state));
       if (targets.length !== ids.size) {
@@ -1338,9 +1473,13 @@ export function initOperationalFires(map, L) {
         reportNavigationError(territoryStatus.textContent);
         return;
       }
-      territoryStatus.textContent = "Estados selecionados. Escolha um estado para navegar pelos municípios.";
-      fitLayers(targets);
-      showMunicipalities(municipalityScope, version, new Set());
+      territoryStatus.textContent = mobileMulti
+        ? "Seleção múltipla de estados ativa. Toque em outros estados ou limpe a seleção."
+        : "Estados selecionados. Escolha um estado para navegar pelos municípios.";
+      if (!mobileMulti) {
+        fitLayers(targets);
+        showMunicipalities(municipalityScope, version, new Set());
+      }
     } else {
       territoryStatus.textContent = "Selecione áreas no mapa ou no menu territorial.";
     }
@@ -1367,12 +1506,19 @@ export function initOperationalFires(map, L) {
       stateLayer = L.geoJSON(states, {
         pane: "territoryPane",
         style: stateStyle,
-        onEachFeature: (feature, layer) => layer.on("click", (event) => {
-          L.DomEvent.stopPropagation(event.originalEvent);
-          if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
-            selectAreaFromInteraction("estados", feature.properties.abbrev_state, event.originalEvent.shiftKey);
-          }
-        }),
+        onEachFeature: (feature, layer) => {
+          const id = feature.properties.abbrev_state;
+          registerMobileTerritory(layer, "estados", id);
+          layer.on("click", (event) => {
+            L.DomEvent.stopPropagation(event.originalEvent);
+            if (mobileSelectionKind) {
+              if (mobileSelectionKind === "estados") selectMobileTerritory("estados", id);
+              else mobileStatus.textContent = "Limpe a seleção de municípios antes de selecionar estados.";
+            } else if (event.originalEvent.shiftKey || !showPoint(event.containerPoint)) {
+              selectAreaFromInteraction("estados", id, event.originalEvent.shiftKey);
+            }
+          });
+        },
       }).addTo(map);
       territoryStatus.classList.remove("error");
       territoryStatus.textContent = "Selecione um estado no mapa ou na lista.";
@@ -1499,6 +1645,16 @@ export function initOperationalFires(map, L) {
       return () => selectionListeners.delete(listener);
     },
     matchesSelection,
+    isPriorityMode() {
+      return mode === "priority";
+    },
+    matchesPrioritySelection(properties) {
+      return matchesSelection(priorityScopedAreas(properties));
+    },
+    setPriorityFeatures(features) {
+      priorityFeatures = features;
+      if (mode === "priority") render();
+    },
     setDistributionData(value) {
       distributionData = value;
       if (mode === "anomaly") render();
@@ -1518,8 +1674,9 @@ export function initOperationalFires(map, L) {
       this.setMode(value ? "fires" : "anomaly");
     },
     setMode(nextMode) {
-      if (!["fires", "anomaly", "thermal"].includes(nextMode)) throw new Error("Modo de mapa inválido.");
+      if (!["fires", "anomaly", "thermal", "priority"].includes(nextMode)) throw new Error("Modo de mapa inválido.");
       if (mode === nextMode) return;
+      if (mobileSelectionKind) endMobileSelection();
       closeMenu();
       navigationStates[mode] = {
         selection, stateSelection, municipalityScope, parentStateScope, parentStateName, browseKind, ucSphereFilter,

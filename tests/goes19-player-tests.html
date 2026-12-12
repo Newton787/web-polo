@@ -5,7 +5,7 @@
   <output id="result">RUNNING</output>
   <script type="module">
     import { GOES_LAYERS, GoesTimelineController, snapToGoesGrid, formatGoesTimestamp } from "../assets/js/goes19-player.js?v=14";
-    import { initLayersManager } from "../assets/js/layers-manager.js?v=45";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=53";
     import { setTimeZone } from "../assets/js/time-zone.js";
     const result = document.getElementById("result");
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -508,12 +508,14 @@
       assert(document.querySelector('.layer-card[data-layer-id="goes19-geocolor"] .layer-swatch').getAttribute("aria-expanded") === "true" &&
         document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-description').hidden,
       "As descrições de camadas temporais devem abrir individualmente e manter seu estado.");
-      document.querySelector('.layer-card[data-layer-id="goes19-firetemp"] .layer-remove').click();
+      if (document.getElementById("layers-catalog").hidden) add.click();
+      document.querySelector('.layers-catalog-item[data-layer-id="goes19-firetemp"]').click();
       assert(!document.querySelector('.layer-card[data-layer-id="goes19-firetemp"]') &&
-        add.nextElementSibling === sharedPlayer, "Remover Fire Temperature deve remover a legenda sem afetar o player compartilhado.");
-      document.querySelector('.layer-card[data-layer-id="goes19-geocolor"] .layer-remove').click();
+        add.nextElementSibling === sharedPlayer && !document.getElementById("layers-catalog").hidden,
+      "Remover Fire Temperature pelo catálogo deve preservar o player compartilhado.");
+      document.querySelector('.layers-catalog-item[data-layer-id="goes19-geocolor"]').click();
       assert(!sharedPlayer.isConnected && !document.querySelector(".goes-temporal"),
-        "O player deve desaparecer ao remover a última camada temporal.");
+        "O player deve desaparecer ao remover a última camada temporal pelo catálogo.");
       window.fetch = async () => { throw new Error("Falha de rede simulada"); };
       const failed = entry(GOES_LAYERS[0]);
       const failedController = new GoesTimelineController(L, makeMap());

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>POLO location control tests</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+  <style>#map { width: 400px; height: 300px; }</style>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+</head>
+<body>
+  <output id="result">RUNNING</output>
+  <button id="locate" type="button">Localização</button>
+  <p id="status" hidden></p>
+  <div id="map"></div>
+  <script type="module">
+    import { initLocationControl } from "../assets/js/location-control.js?v=1";
+
+    const result = document.getElementById("result");
+    const button = document.getElementById("locate");
+    const status = document.getElementById("status");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    let request;
+    let map;
+    try {
+      Object.defineProperty(navigator, "geolocation", {
+        configurable: true,
+        value: { getCurrentPosition: (success, failure, options) => { request = { success, failure, options }; } },
+      });
+      map = L.map("map", { zoomControl: false, zoomAnimation: false }).setView([-5, -60], 5);
+      initLocationControl(map, L, button, status, [[-60, -95], [20, -25]]);
+      const locationLayers = () => {
+        const layers = [];
+        map.eachLayer((layer) => {
+          if (layer instanceof L.CircleMarker && layer.options.pane === "locationPane") layers.push(layer);
+        });
+        return layers;
+      };
+
+      button.click();
+      assert(button.disabled && request.options.maximumAge === 0 && request.options.enableHighAccuracy,
+        "O pedido deve aguardar uma posição atual e desativar o botão.");
+      request.success({ coords: { latitude: -3.1, longitude: -60, accuracy: 85 } });
+      const layers = locationLayers();
+      assert(!button.disabled && layers.length === 2 && status.textContent.includes("±85 m") &&
+        layers.every((layer) => layer.getLatLng().equals([-3.1, -60])) &&
+        layers.some((layer) => layer instanceof L.Circle && layer.getRadius() === 85),
+      "A posição e sua precisão devem aparecer no mapa.");
+
+      button.click();
+      assert(locationLayers().length === 0, "Uma posição anterior não deve permanecer durante uma nova solicitação.");
+      request.failure({ code: 1 });
+      assert(!button.disabled && status.textContent.includes("negado"),
+        "A recusa de permissão deve ser informada.");
+
+      button.click();
+      request.success({ coords: { latitude: 40, longitude: -3, accuracy: 50 } });
+      assert(locationLayers().length === 0 && status.textContent.includes("fora da área"),
+        "Posições fora da cobertura não devem ser apresentadas no mapa.");
+
+      button.click();
+      request.success({ coords: { latitude: -3, longitude: -60, accuracy: NaN } });
+      assert(locationLayers().length === 0 && status.textContent.includes("inválida"),
+        "Precisão inválida não deve produzir um marcador.");
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    } finally {
+      if (map) map.remove();
+    }
+  </script>
+</body>
+</html>

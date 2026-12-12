@@ -3,8 +3,14 @@
 <head><meta charset="utf-8"><title>POLO layers manager tests</title></head>
 <body>
   <output id="result">RUNNING</output>
+  <div class="map-area"></div>
   <div id="map-legend-panel"><div id="map-legend-tabs" role="tablist"></div>
-    <div id="map-legend-content"><div id="territorial-map-legends">Legenda territorial</div>
+    <div id="map-legend-content"><div id="territorial-map-legends">
+      <ul class="fire-legend">
+        <li><button type="button" data-fire-band="6h" aria-pressed="true">Menos de 6h</button></li>
+        <li><button type="button" data-fire-band="12h" aria-pressed="true">6h a menos de 12h</button></li>
+      </ul>
+    </div>
       <div id="layer-map-legend"></div><p id="map-legend-visibility" hidden></p>
     </div>
   </div>
@@ -21,7 +27,8 @@
     </section>
   </aside>
   <script type="module">
-    import { initLayersManager } from "../assets/js/layers-manager.js?v=45";
+    import { initLayersManager } from "../assets/js/layers-manager.js?v=54";
+    import { latestDailyAtCenter, parseDailyDates } from "../assets/js/gibs-daily.js?v=2";
     import { createTemporalLayerControls } from "../assets/js/temporal-layer-controls.js?v=1";
     import { getTimeZone, setTimeZone } from "../assets/js/time-zone.js";
 
@@ -36,6 +43,8 @@
     };
     const selected = new Set();
     const panes = new Map();
+    const mapEvents = new Map();
+    let centerTileX = 0;
     const map = {
       createPane(name) {
         const pane = document.createElement("div");
@@ -43,8 +52,30 @@
         return pane;
       },
       removeLayer(layer) { selected.delete(layer); },
+      getCenter() { return {}; },
+      project() { return { x: 20 + 256 * centerTileX, y: 20 }; },
+      on(event, handler) { mapEvents.set(event, handler); },
     };
     const L = {
+      Layer: { extend(methods) {
+        return class {
+          constructor() { Object.assign(this, methods); this.initialize(); }
+          addTo() { selected.add(this); return this; }
+        };
+      } },
+      tileLayer(url, options) {
+        return {
+          url, options, opacity: 1,
+          setOpacity(value) { this.opacity = value; },
+          setUrl(value) { this.url = value; },
+          on(event, handler) { this[event] = handler; return this; },
+        };
+      },
+      layerGroup(layers) {
+        return { layers, addTo() { selected.add(this); return this; },
+          addLayer(layer) { if (!this.layers.includes(layer)) this.layers.push(layer); },
+          removeLayer(layer) { this.layers = this.layers.filter((item) => item !== layer); } };
+      },
       geoJSON(data, options) {
         return {
           options,
@@ -63,8 +94,41 @@
       setVisibleCategories(mode, categories) { this.selected[mode] = new Set(categories); } };
     selected.add(base);
     const calls = new Map();
+    let nasaFailure = true;
+    const nasaIds = [
+      "MODIS_Aqua_CorrectedReflectance_TrueColor",
+      "VIIRS_NOAA20_CorrectedReflectance_TrueColor",
+      "VIIRS_NOAA21_CorrectedReflectance_TrueColor",
+    ];
+    let capabilities = `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1"><Contents>${nasaIds.map((id) =>
+      `<Layer><ows:Identifier>${id}</ows:Identifier><Dimension><ows:Identifier>Time</ows:Identifier>
+        <Value>2024-01-01/2024-01-03/P1D</Value><Value>2025-01-01/2025-02-02/P1D</Value>
+        <Default>2025-01-01</Default></Dimension><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible_Level9</TileMatrixSet></TileMatrixSetLink></Layer>`).join("")}</Contents></Capabilities>`;
+    window.createImageBitmap = async ({ url }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 256;
+      const context = canvas.getContext("2d");
+      context.fillStyle = url.includes("/2025-02-02/") && url.endsWith("/9/0/0.jpg") ? "black" : "white";
+      context.fillRect(0, 0, 256, 256);
+      canvas.close = () => {};
+      return canvas;
+    };
     window.fetch = async (url) => {
       calls.set(url, (calls.get(url) || 0) + 1);
+      if (url.includes("GoogleMapsCompatible_Level9")) return { ok: true, blob: async () => ({ url }) };
+      if (url.includes("vento")) {
+        const now = Date.now();
+        const start = Math.floor(now / 10800000) * 10800000;
+        const values = Array(71 * 81).fill(2);
+        const level = url.includes("850") ? "850hpa" : "10m";
+        return { ok: true, json: async () => ({ version: 3, level,
+          generated_utc: new Date(now - 5 * 3600000).toISOString(), run_utc: new Date(Math.floor(now / 21600000) * 21600000).toISOString(),
+          grid: { west: -95, east: -25, south: -60, north: 20, step: 1 },
+          frames: Array.from({ length: 9 }, (_, i) => ({ time: new Date(start + i * 10800000).toISOString(), u: values, v: values })),
+        }) };
+      }
+      if (url.includes("WMTSCapabilities")) return nasaFailure ? { ok: false, status: 503 } :
+        { ok: true, text: async () => capabilities };
       if (url.includes("municipios") && calls.get(url) === 1) return { ok: false, status: 503 };
       if (url.includes("territorios_focos")) return {
         ok: true,
@@ -95,12 +159,23 @@
         territorialCard.querySelector(".layer-card-title").textContent === "Inteligência territorial",
       "A análise territorial deve estar sempre presente e não pode ser removida.");
       const fireClasses = territorialCard.querySelectorAll(".layer-sphere");
+      const fireLegend = (id) => document.querySelector(`.fire-legend [data-fire-band="${id}"]`);
       assert(fireClasses.length === 8 && fireClasses[0].textContent.includes("Menos de 6h"),
         "A legenda de focos deve expor as oito faixas.");
       fireClasses[0].click();
       assert(fireClasses[0].getAttribute("aria-pressed") === "false" &&
+        fireLegend("6h").getAttribute("aria-pressed") === "false" &&
         !territorial.selected.fires.has("6h") && territorial.selected.fires.size === 7,
-      "Desligar uma faixa deve atualizar somente sua visibilidade.");
+      "Desligar no gerenciador deve atualizar a legenda e somente a faixa correspondente.");
+      fireLegend("6h").click();
+      assert(fireClasses[0].getAttribute("aria-pressed") === "true" &&
+        fireLegend("6h").getAttribute("aria-pressed") === "true" && territorial.selected.fires.size === 8,
+      "Religar pela legenda deve atualizar o gerenciador e restaurar a faixa.");
+      fireLegend("12h").click();
+      assert(fireClasses[1].getAttribute("aria-pressed") === "false" &&
+        !territorial.selected.fires.has("12h") && territorial.selected.fires.has("6h"),
+      "Desligar pela legenda deve afetar apenas a faixa escolhida.");
+      fireLegend("6h").click();
       manager.setTerritorialMode("thermal");
       assert(card("territorial").querySelectorAll(".layer-sphere").length === 2,
         "A legenda térmica deve ter as classes ativa e inativa.");
@@ -114,7 +189,9 @@
       assert(!territorial.selected.anomaly.has("#e2a04b") && territorial.selected.anomaly.has("#94a3b8"),
         "O excesso destacado deve poder ser ocultado independentemente.");
       manager.setTerritorialMode("fires");
-      assert(card("territorial").querySelector('[data-category-id="6h"]').getAttribute("aria-pressed") === "false",
+      assert(card("territorial").querySelector('[data-category-id="6h"]').getAttribute("aria-pressed") === "false" &&
+        fireLegend("6h").getAttribute("aria-pressed") === "false" &&
+        card("territorial").querySelector('[data-category-id="12h"]').getAttribute("aria-pressed") === "false",
         "Alternar análises deve preservar a seleção de cada legenda.");
       const updatedCard = card("territorial");
       const updatedRange = updatedCard.querySelector("input");
@@ -156,6 +233,149 @@
       assert(catalog.hidden && document.activeElement === addButton, "Escape deve fechar e restaurar o foco.");
       addButton.click();
       const group = (id) => document.querySelector(`#layers-catalog-items details[data-category="${id}"]`);
+      for (const id of ["vento", "vento-850"]) {
+        item(id).click();
+        await waitFor(() => card(id));
+      }
+      assert(card("vento").textContent.includes("10 m acima do solo") &&
+        card("vento-850").textContent.includes("850 hPa") &&
+        ["vento", "vento-850"].every((id) => card(id).textContent.includes("mais de 2 horas")),
+      "Os dois níveis devem ter controles independentes e avisar sobre previsões antigas.");
+      card("vento").querySelector("input[aria-label='Horário da previsão do vento']").value = "2";
+      card("vento").querySelector("input[aria-label='Horário da previsão do vento']").dispatchEvent(new Event("input", { bubbles: true }));
+      assert(card("vento-850").querySelector("input[aria-label='Horário da previsão do vento']").value === "0",
+        "Alterar o horário de um nível não deve alterar o outro.");
+      for (const id of ["vento", "vento-850"]) card(id).querySelector(".layer-remove").click();
+      assert(parseDailyDates(capabilities, nasaIds).get(nasaIds[0]) === "2025-02-02",
+        "A data diária mais recente deve vir do fim dos intervalos, não do padrão do catálogo.");
+      let invalidPeriod = false;
+      try { parseDailyDates(capabilities.replace("P1D", "PT10M"), nasaIds); } catch { invalidPeriod = true; }
+      assert(invalidPeriod, "Intervalos diários inválidos não devem produzir uma data.");
+      const probedDates = [];
+      const found = await latestDailyAtCenter(nasaIds[0], "2025-02-02", {}, null, async (id, date) => {
+        probedDates.push(date);
+        return date === "2025-01-31";
+      });
+      assert(found === "2025-01-31" && probedDates.join(",") === "2025-02-02,2025-02-01,2025-01-31",
+        "A busca deve parar na data mais recente com imagem no centro.");
+      let probes = 0;
+      assert(await latestDailyAtCenter(nasaIds[0], "2025-02-02", {}, null, async () => { probes++; return false; }) === null &&
+        probes === 8, "Sem imagem, a busca deve limitar-se à data mais recente e aos sete dias anteriores.");
+      const dailyAbort = new AbortController();
+      let abortReported = false;
+      try {
+        await latestDailyAtCenter(nasaIds[0], "2025-02-02", {}, dailyAbort.signal, async () => {
+          dailyAbort.abort();
+          return true;
+        });
+      } catch (error) { abortReported = error.name === "AbortError"; }
+      assert(abortReported, "Uma consulta cancelada não deve retornar uma data para o centro antigo.");
+      let failedProbes = 0;
+      let failureReported = false;
+      try {
+        await latestDailyAtCenter(nasaIds[0], "2025-02-02", {}, null, async () => {
+          failedProbes++;
+          throw new Error("Falha de rede");
+        });
+      } catch (error) { failureReported = error.message === "Falha de rede"; }
+      assert(failureReported && failedProbes === 1,
+        "Falhas da NASA não devem ser confundidas com ausência de imagem e não devem avançar datas.");
+      const dailyIds = ["modis-aqua", "viirs-noaa20", "viirs-noaa21"];
+      assert(dailyIds.every((id) => group("satellite").querySelector(`[data-layer-id="${id}"]`) &&
+        item(id).textContent.includes("NASA GIBS · imagem diária")),
+      "Os três produtos diários devem aparecer no catálogo de satélites.");
+      item("modis-aqua").click();
+      await waitFor(() => document.getElementById("layers-status").classList.contains("error"));
+      assert(!card("modis-aqua") && !item("modis-aqua").disabled,
+        "Falha no catálogo NASA deve impedir a adição e permitir nova tentativa.");
+      nasaFailure = false;
+      for (const id of dailyIds) {
+        item(id).click();
+        await waitFor(() => card(id));
+      }
+      const dailyLayers = nasaIds.map((id) => [...selected].find((layer) =>
+        layer.layers?.some((tile) => tile.url.includes(id))));
+      assert(dailyLayers.every((layer) => layer?.layers[0].url.includes("/2025-02-01/") &&
+        layer.layers[0].options.maxNativeZoom === 9 && layer.layers[0].options.crossOrigin === "anonymous" &&
+        layer.layers[0].options.attribution.includes("NASA")),
+      "Cada produto deve usar a data com imagem no centro e o serviço NASA corretos, com CORS e créditos.");
+      assert(dailyIds.every((id) => card(id).textContent.includes("01/02/2025") &&
+        card(id).textContent.includes("outras áreas podem ter lacunas")),
+      "A data selecionada e a limitação de cobertura devem permanecer visíveis.");
+      centerTileX = 1;
+      mapEvents.get("moveend")();
+      await waitFor(() => dailyIds.every((id) => card(id).textContent.includes("02/02/2025")));
+      assert(dailyLayers.every((layer) => layer.layers[0].url.includes("/2025-02-02/")),
+        "Mover o mapa deve selecionar a imagem mais recente para o novo centro.");
+      const dailyRange = card("modis-aqua").querySelector(".layer-opacity");
+      dailyRange.value = "35";
+      dailyRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(dailyLayers[0].layers[0].opacity === 0.35, "A opacidade deve afetar a imagem diária.");
+      card("modis-aqua").querySelector(".layer-visibility").click();
+      assert(!selected.has(dailyLayers[0]), "Ocultar deve remover a imagem diária.");
+      card("modis-aqua").querySelector(".layer-visibility").click();
+      assert(selected.has(dailyLayers[0]), "Mostrar deve restaurar a imagem diária.");
+      const originalNow = Date.now;
+      try {
+        Date.now = () => originalNow() + 31 * 60 * 1000;
+        nasaFailure = true;
+        card("modis-aqua").querySelector(".layer-visibility").click();
+        card("modis-aqua").querySelector(".layer-visibility").click();
+        await waitFor(() => card("modis-aqua").textContent.includes("Imagem indisponível no centro"));
+        assert(dailyLayers[0].layers.length === 0,
+          "Uma falha de atualização deve ocultar a imagem não verificada para o centro.");
+        nasaFailure = false;
+        capabilities = capabilities.replaceAll("2025-02-02", "2025-02-03");
+        card("modis-aqua").querySelector(".layer-visibility").click();
+        card("modis-aqua").querySelector(".layer-visibility").click();
+        await waitFor(() => card("modis-aqua").textContent.includes("03/02/2025"));
+        assert(dailyLayers[0].layers[0].url.includes("/2025-02-03/"),
+          "A consulta posterior deve atualizar a data exibida e os blocos.");
+      } finally {
+        Date.now = originalNow;
+      }
+      dailyLayers[0].layers[0].tileerror();
+      assert(document.getElementById("layers-status").classList.contains("error"),
+        "Falhas dos blocos diários devem ser informadas.");
+      if (catalog.hidden) addButton.click();
+      item("modis-aqua").click();
+      assert(!card("modis-aqua") && !selected.has(dailyLayers[0]) &&
+        item("modis-aqua").getAttribute("aria-pressed") === "false" && !catalog.hidden,
+      "Remover uma imagem diária pelo catálogo deve retirá-la do mapa sem fechar o catálogo.");
+      for (const id of dailyIds.slice(1)) card(id).querySelector(".layer-remove").click();
+      const esriIds = ["esri-imagery", "esri-streets", "esri-reference"];
+      assert(esriIds.every((id) => group("basemaps").querySelector(`[data-layer-id="${id}"]`) &&
+        item(id).querySelector(".layers-catalog-preview img") && item(id).textContent.includes("base cartográfica")),
+      "As três bases Esri devem aparecer no catálogo com miniaturas estáticas.");
+      assert(new Set(esriIds.map((id) => item(id).querySelector("img").src)).size === 3,
+        "Cada camada Esri deve ter sua própria miniatura.");
+      for (const id of esriIds) {
+        item(id).click();
+        await waitFor(() => card(id));
+      }
+      const imagery = [...selected].find((layer) => layer.layers?.some((tile) => tile.url.includes("World_Imagery")));
+      const streets = [...selected].find((layer) => layer.layers?.some((tile) => tile.url.includes("World_Street_Map")));
+      const reference = [...selected].find((layer) => layer.layers?.some((tile) => tile.url.includes("World_Transportation")));
+      assert(imagery?.layers.length === 1 && streets?.layers.length === 1 && reference?.layers.length === 2 &&
+        reference.layers[1].url.includes("World_Boundaries_and_Places") &&
+        [...imagery.layers, ...streets.layers, ...reference.layers].every((tile) =>
+          tile.options.crossOrigin === "anonymous" && tile.options.attribution),
+      "As bases e a sobreposição devem carregar os serviços corretos com CORS e créditos.");
+      const refRange = card("esri-reference").querySelector(".layer-opacity");
+      refRange.value = "40";
+      refRange.dispatchEvent(new Event("input", { bubbles: true }));
+      assert(reference.layers.every((tile) => tile.opacity === 0.4),
+        "A opacidade deve afetar vias e rótulos igualmente.");
+      card("esri-reference").querySelector(".layer-visibility").click();
+      assert(!selected.has(reference), "Ocultar a sobreposição deve remover os dois serviços.");
+      card("esri-reference").querySelector(".layer-visibility").click();
+      assert(selected.has(reference) && reference.layers.every((tile) => tile.opacity === 0.4),
+        "Mostrar a sobreposição deve restaurar seus serviços e opacidade.");
+      reference.layers[0].tileerror();
+      assert(document.getElementById("layers-status").classList.contains("error"),
+        "Falhas dos blocos Esri devem ser informadas.");
+      for (const id of esriIds) card(id).querySelector(".layer-remove").click();
+      if (catalog.hidden) addButton.click();
       assert(group("vector").querySelector('[data-layer-id="tis"]') &&
         group("nrt").querySelector('[data-layer-id="goes19-geocolor"]') &&
         group("nrt").querySelector('[data-layer-id="goes19-firetemp"]') &&
@@ -164,7 +384,7 @@
         !group("nrt").querySelector('[data-layer-id="goes19-band13"]') &&
         group("satellite").querySelector('[data-layer-id="sentinel2"]'),
       "O catálogo deve separar limites, imagens NRT, meteorologia e imagens de satélite.");
-      assert(item("tis").querySelector(".layers-catalog-preview svg") &&
+      assert(item("tis").querySelector(".layers-catalog-preview img") &&
         item("tis").querySelector(".layers-catalog-state").textContent === "Adicionar" &&
         item("sentinel2").textContent.includes("Sentinel-2 · cena recente"),
       "Os cartões devem identificar visualmente o tipo e a ação disponível.");
@@ -183,16 +403,36 @@
       await waitFor(() => sentinelImage.complete);
       assert(sentinelImage.naturalWidth > 0, "A miniatura Sentinel-2 deve estar disponível localmente.");
       const windImage = item("vento").querySelector(".layers-catalog-preview img");
-      assert(windImage && windImage.src.includes("vento-thumbnail.jpg"),
-        "A camada de vento deve exibir sua miniatura ilustrativa.");
+      assert(windImage && windImage.src.includes("catalog-vento.png"),
+        "A camada de vento deve exibir sua miniatura estática.");
       await waitFor(() => windImage.complete);
       assert(windImage.naturalWidth > 0, "A miniatura de vento deve estar disponível localmente.");
+      const generatedIds = ["esri-imagery", "esri-streets", "esri-reference", "tis", "ucs", "municipios",
+        "modis-aqua", "viirs-noaa20", "viirs-noaa21", "vento", "vento-850",
+        "goes19-geocolor", "goes19-firetemp", "goes19-band13"];
+      const generatedImages = generatedIds.map((id) => item(id).querySelector(".layers-catalog-preview img"));
+      assert(generatedImages.every(Boolean) && new Set(generatedImages.map((image) => image.src)).size === generatedIds.length,
+        "Cada camada gerada deve ter sua própria miniatura.");
+      await waitFor(() => generatedImages.every((image) => image.complete));
+      assert(generatedImages.every((image) => image.naturalWidth > 0),
+        "Todas as miniaturas geradas devem estar disponíveis localmente.");
       group("satellite").open = false;
+      item("tis").focus();
       item("tis").click();
-      await waitFor(() => card("tis"));
-      assert(!document.getElementById("layers-catalog").hidden && item("tis").disabled &&
-        item("tis").querySelector(".layers-catalog-state").textContent === "Adicionada",
-        "Adicionar deve manter o catálogo aberto e impedir duplicatas.");
+      assert(item("tis").disabled && item("tis").textContent.includes("Carregando"),
+        "Durante o carregamento, o cartão deve impedir uma segunda operação.");
+      await waitFor(() => card("tis") && !item("tis").disabled && document.activeElement === item("tis"));
+      assert(!catalog.hidden && item("tis").getAttribute("aria-pressed") === "true" &&
+        item("tis").querySelector(".layers-catalog-state").textContent === "Adicionada · Remover",
+        "Adicionar deve manter o catálogo aberto e permitir remover a camada.");
+      item("tis").click();
+      assert(!card("tis") && !catalog.hidden && item("tis").getAttribute("aria-pressed") === "false" &&
+        item("tis").textContent.includes("Adicionar") && document.activeElement === item("tis"),
+      "O segundo toque deve remover a camada e preservar o foco no cartão.");
+      item("tis").click();
+      await waitFor(() => card("tis") && !item("tis").disabled);
+      assert(calls.get("./data/live/limites_tis.geojson") === 1,
+        "A camada removida deve poder ser adicionada novamente usando os dados existentes.");
       item("ucs").click();
       await waitFor(() => card("ucs"));
       assert(!legendTabs.hidden && legendTabs.querySelectorAll('[role="tab"]').length === 3 &&

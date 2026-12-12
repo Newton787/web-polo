@@ -42,9 +42,68 @@ do mapa sem interceptar interações; a marca não é exibida no celular.
 
 ## Componentes existentes
 
+- Áreas prioritárias: análise regional experimental com dados atuais,
+  identificados pelo período UTC e acompanhados de aviso de desatualização. O kernel
+  de raio 22 km e limiar 30 usa no mínimo 26 detecções; a área passa quando tem
+  três grupos desconectados de hexágonos válidos de 5 km, cada um com pelo menos
+  10 detecções no kernel original. O envoltório convexo é área de atenção, não
+  perímetro de incêndio. As estatísticas contam focos no envoltório e podem
+  sobrepor áreas. O gráfico e a tabela mostram sete dias UTC; a tendência
+  compara os últimos três dias completos com os três anteriores, com limites
+  de ±20% e indicação de nova atividade quando a base é zero. É tendência de
+  registros, não diagnóstico de fogo; a cobertura pode ser incompleta, e FRP
+  indisponível não é zero. As séries usam o perímetro fixo daquele resultado;
+  os perímetros e identificadores podem mudar em cada atualização.
+  A descrição fica em “+info”; a análise regional e o estado dos dados
+  permanecem visíveis mesmo com as informações recolhidas.
+  A lista apresenta cartões compactos com identificação, área aproximada do
+  envoltório em hectares (EPSG:5880), focos em sete dias e tendência textual;
+  esse tamanho não representa área queimada. A área selecionada tem destaque e
+  rótulo próprios.
+  Uma linha discreta mostra os sete valores diários em ordem cronológica e escala
+  individual, sem indicar risco. O accordion apresenta a evolução junto ao
+  cartão; recolhê-lo desfaz a seleção no mapa, e selecionar no mapa revela o
+  cartão correspondente. No computador, quando há cartões antes e depois,
+  a rolagem mantém o cartão anterior visível acima da seleção. A tabela
+  recolhível mantém os valores UTC e FRP, inclusive dados indisponíveis.
+  Ao selecionar uma área, aros numerados mostram apenas os focos no seu
+  envoltório nos mesmos sete dias UTC das estatísticas. Os números 1 a 7
+  indicam intervalos de 24 horas anteriores ao foco mais recente da área,
+  não dias do calendário; as cores vão do vermelho (1) ao azul (7), com
+  legenda própria. Os aros têm diâmetro ilustrativo de 375 m no mapa
+  e mudam de tamanho com o zoom; não representam área queimada. A tabela
+  recolhível mostra as contagens por faixa relativa. A camada acompanha a
+  visibilidade da análise e falhas no carregamento são informadas no cartão.
+  A área selecionada mantém apenas o contorno; as demais conservam o preenchimento.
+  O ranking territorial conta envoltórios distintos que intersectam estados,
+  municípios, UCs e TIs, usando limites operacionais completos e permitindo
+  sobreposição; a seleção filtra cartões e mapa. As séries e os focos de cada
+  cartão continuam relativos ao envoltório inteiro, não ao recorte territorial.
+- Ao entrar, o diálogo de boas-vindas apresenta o propósito e as limitações dos
+  dados. “Não mostrar novamente” salva a preferência no navegador; “Sobre o POLO”
+  no rodapé permite reabri-lo e alterar essa escolha. Quando o armazenamento
+  estiver indisponível, o diálogo informa que a preferência não pode ser salva.
 - Cabeçalho e painel: superfícies secundárias, bordas discretas e texto neutro.
+- Avisos sobre o mapa possuem fechamento acessível; novas mensagens continuam
+  sendo apresentadas e as informações essenciais permanecem nos painéis.
+- O botão de localização solicita permissão apenas ao ser acionado e mostra uma
+  posição pontual e o raio de precisão informado pelo aparelho; não acompanha
+  deslocamentos automaticamente. A posição é aproximada e pode estar fora da
+  área coberta pelo mapa. Ao centralizar, fornecedores de mapas e camadas podem
+  receber requisições relativas à área visualizada.
+- A exportação de PDF georreferenciado captura a área visível do mapa e suas
+  camadas como imagem única em Web Mercator (EPSG:3857), incluindo referências
+  e data de geração. Para os mosaicos diários NASA visíveis, inclui também a
+  data selecionada para o centro e o aviso sobre a cobertura. O PDF é um retrato estático, não atualiza os dados e não
+  preserva camadas separadas; consulte a precisão do GPS no leitor em campo.
+  A exportação informa erros de carregamento ou captura em vez de omitir imagens.
 - A navegação territorial apresenta um botão “+” vermelho na mesma linha do
   caminho. O botão permanece acessível quando o caminho rola.
+- No celular, mantenha o toque sobre um estado ou município para iniciar a
+  seleção múltipla; toques seguintes acrescentam territórios do mesmo tipo.
+  O mapa não reenquadra durante a seleção. A aba vermelha à esquerda limpa o
+  recorte e encerra o modo. A vibração depende do suporte do navegador e aparelho;
+  o destaque territorial e a aba indicam o modo mesmo sem vibração.
 - O rodapé abre o diálogo “Sobre o criador”, com apresentação, imagem fornecida
   e link externo. O diálogo é rolável em telas pequenas e pode ser fechado pelo
   botão ou pela tecla Escape.
@@ -75,31 +134,65 @@ do mapa sem interceptar interações; a marca não é exibida no celular.
   controla a visibilidade e a opacidade da análise selecionada nas abas, preservando
   essas escolhas ao trocar de análise. Os limites de navegação, recortes e estatísticas
   não são alterados. O catálogo apresenta cartões em três colunas, com tipo e
-  estado da camada, em seções expansíveis de vetoriais, imagens NRT, meteorologia e imagens de
-  satélite. O GOES-19 Canal 13 fica na seção de meteorologia junto ao vento;
+  estado da camada; cada cartão adiciona ou remove a camada, permanecendo
+  temporariamente indisponível durante o carregamento. Os cartões ficam em seções
+  expansíveis de bases cartográficas, vetoriais, imagens NRT,
+  meteorologia e imagens de satélite. As bases Esri de imagem, ruas e sobreposição
+  de vias e rótulos usam miniaturas estáticas distintas, com créditos no catálogo,
+  no mapa e no PDF; a ordem das camadas determina a composição. O uso de mapas
+  estáticos da Esri está sujeito aos termos e atribuições do fornecedor.
+  O GOES-19 Canal 13 fica na seção de meteorologia junto ao vento;
   os outros produtos GOES-19 permanecem em imagens NRT. As miniaturas GOES-19
   são recortes ilustrativos estáticos de 10/12/2026
-  às 18h20 UTC, obtidos do NASA GIBS / NOAA GOES-19. As miniaturas Sentinel-2
-  e vento também são ilustrativas; as demais são esquemáticas. Nenhuma representa condições
-  atuais. A busca abre as seções correspondentes
+  às 18h20 UTC, obtidos do NASA GIBS / NOAA GOES-19. MODIS e VIIRS mostram
+  mosaicos de 10/12/2026; os ventos usam o quadro GFS de 11/12/2026, 15h UTC.
+  Sentinel-2 mantém sua miniatura ilustrativa. Nenhuma representa condições
+  atuais. MODIS/Aqua e VIIRS/NOAA-20 e NOAA-21 usam mosaicos diários de
+  refletância corrigida em cores naturais do NASA GIBS. Para o centro do mapa,
+  procura-se a data global mais recente e até sete dias anteriores, verificando
+  pixels de um bloco; a data selecionada aparece no cartão e no PDF. A busca é
+  refeita ao mover o mapa, ao exibir a camada e a cada 30 minutos. Pixels escuros
+  são uma estimativa de ausência de dados e podem excluir uma imagem válida;
+  outras áreas podem ter lacunas ou nuvens. Se a busca falhar ou não encontrar
+  imagem, o aviso aparece e a imagem deixa de ser exibida. A busca abre as seções correspondentes
   e, ao ser limpa, restaura os estados anteriores. O catálogo fecha pelo botão,
-  por Escape ou ao clicar fora; adicionar uma camada mantém o catálogo aberto.
-  No celular, flutua sobre o próprio gerenciador.
-- Vento a 10 m: previsão GFS/NOAA distribuída pelo PacIOOS/ERDDAP, processada
-  na publicação do site e atualizada aproximadamente a cada hora com cache
-  compartilhado; o navegador consulta o arquivo publicado ao adicionar a camada
-  e verifica atualizações a cada hora enquanto visível. Apresenta
+  por Escape ou ao clicar fora; adicionar ou remover uma camada mantém o catálogo aberto.
+  No celular, o catálogo sobe até a borda inferior do mapa, sem encobri-lo,
+  e acompanha as mudanças de tamanho do mapa. O título e o botão de fechar
+  destacado permanecem visíveis durante a rolagem; o mesmo conteúdo é
+  reutilizado nos dois layouts.
+- O gerador interno `tools/miniaturas.html` não integra a publicação do Pages.
+  Com um servidor local iniciado na raiz (por exemplo,
+  `python -m http.server 48824 --bind 127.0.0.1`), abra
+  `http://127.0.0.1:48824/tools/miniaturas.html`, escolha a camada, datas UTC e
+  gere a prévia em canvas. O botão baixa um PNG; substitua manualmente o arquivo
+  correspondente em `assets/img` e atualize datas e créditos no catálogo. A
+  ferramenta não atualiza miniaturas automaticamente e não inclui Sentinel-2.
+  Ela requer acesso às fontes e aos dados locais; vento exige previsão válida.
+  Para bases Esri, mantenha as atribuições apresentadas e verifique a licença
+  aplicável ao uso de mapas estáticos antes de publicar.
+- Ventos a 10 m e em 850 hPa: previsões GFS/NOAA obtidas do repositório público
+  NOAA na AWS, processadas na publicação do site e atualizadas aproximadamente
+  a cada hora com cache compartilhado. O navegador consulta cada arquivo ao
+  adicionar a camada e verifica atualizações a cada hora enquanto visível.
+  Usa o ciclo mais recente com horizonte completo disponível. Cada nível apresenta
   nove quadros em intervalos de três horas, do horário de grade mais recente até
-  24 horas depois. A grade original de 0,5° é amostrada a 1° sobre a região,
+  24 horas depois; quando o cache é usado, resta menos tempo de previsão. A grade
+  publicada de 0,25° é amostrada a 1° sobre a região,
   com interpolação visual entre pontos; cores indicam velocidade em m/s.
   Partículas indicam direção e velocidade relativa, não trajetórias reais ou
   transporte de fumaça. Com movimento reduzido, são exibidos traços estáticos.
   A navegação do mapa é limitada à América do Sul e entorno (60°S–20°N,
   95°O–25°O), cobertos pela grade de vento. O zoom mínimo é ajustado à dimensão
   do mapa para manter a área visível dentro dessa cobertura.
-  A validade do quadro e falhas de atualização permanecem visíveis. Após quatro
-  horas sem atualização, a camada informa indisponibilidade em vez de mostrar
-  silenciosamente uma previsão antiga.
+  O ciclo e a validade do quadro ficam visíveis. Uma previsão mais antiga que
+  quatro horas pode ser exibida com aviso enquanto seu intervalo ainda cobre o
+  horário atual; falhas da fonte também são informadas. Quando o intervalo
+  termina, a imagem é ocultada até chegar uma previsão válida. O nível 850 hPa
+  fica aproximadamente a 1,5 km acima do nível do mar, com altura variável.
+  Um servidor local estático não executa a atualização automática dos arquivos:
+  no Windows, atualize-os com `python scripts\etl_vento.py --output data\live\vento.json`;
+  o script também gera `vento_850.json`.
 - A camada Sentinel-2 de cor natural mostra a cena mais recente de cada
   quadrícula encontrada nos últimos 90 dias com até 20% de nuvens na cena,
   independentemente do player. O filtro usa o percentual da cena inteira, não
@@ -276,7 +369,9 @@ do mapa sem interceptar interações; a marca não é exibida no celular.
   Remover uma camada remove sua aba; camadas ocultas são identificadas por texto.
   Imagens sem escala temática exibem sua descrição, sem inventar classes.
   A legenda de idade aparece somente no modo de focos: na base do mapa no computador
-  e imediatamente abaixo dele no celular. No celular, ocupa uma linha com rolagem
+  e imediatamente abaixo dele no celular. Cada faixa pode ser ligada ou desligada
+  na legenda do mapa, em sincronia com o gerenciador de camadas; o filtro altera
+  apenas os pontos no mapa, não as contagens ou estatísticas. No celular, ocupa uma linha com rolagem
   horizontal por toque ou teclado. Ao rolar, o mapa e a legenda encolhem até 45%
   da tela e permanecem fixos abaixo do cabeçalho; o painel continua rolando.
 - Explicações complementares da aba de focos ficam em seções nativas `+info`,

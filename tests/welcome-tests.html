@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>POLO welcome tests</title></head>
+<body>
+  <output id="result">RUNNING</output>
+  <button id="welcome-open" type="button">Sobre o POLO</button>
+  <dialog id="welcome-dialog">
+    <label><input id="welcome-skip" type="checkbox">Não mostrar novamente</label>
+    <button id="welcome-close" type="button">Explorar o mapa</button>
+    <p id="welcome-status" role="status" hidden></p>
+  </dialog>
+  <script>
+    const savedFixture = new URLSearchParams(location.search).has("saved");
+    const stored = savedFixture ? { polo_amazonia_welcome_dismissed: "true" } : {};
+    let failWrites = false;
+    Object.defineProperty(window, "localStorage", {
+      value: {
+        getItem: (key) => stored[key] ?? null,
+        setItem: (key, value) => {
+          if (failWrites) throw new Error("Armazenamento indisponível");
+          stored[key] = value;
+        },
+        removeItem: (key) => {
+          if (failWrites) throw new Error("Armazenamento indisponível");
+          delete stored[key];
+        },
+      },
+    });
+  </script>
+  <script src="../assets/js/welcome.js"></script>
+  <script>
+    if (!savedFixture) {
+      const assert = (condition, message) => { if (!condition) throw new Error(message); };
+      const dialog = document.getElementById("welcome-dialog");
+      const open = document.getElementById("welcome-open");
+      const close = document.getElementById("welcome-close");
+      const skip = document.getElementById("welcome-skip");
+      const key = "polo_amazonia_welcome_dismissed";
+      const result = document.getElementById("result");
+      try {
+        assert(dialog.open, "A primeira visita deve abrir as boas-vindas.");
+        dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        assert(!dialog.open && !stored[key], "Fechar sem marcar não deve salvar preferência.");
+        open.click();
+        skip.checked = true;
+        close.click();
+        assert(!dialog.open && stored[key] === "true", "A escolha deve ser salva ao continuar.");
+        open.click();
+        assert(dialog.open && skip.checked, "Reabrir deve mostrar a escolha salva.");
+        skip.checked = false;
+        close.click();
+        assert(!stored[key], "Desmarcar deve restaurar a exibição inicial.");
+
+        const frame = document.createElement("iframe");
+        frame.src = "?saved";
+        frame.addEventListener("load", () => {
+          try {
+            const doc = frame.contentDocument;
+            assert(!doc.getElementById("welcome-dialog").open, "A preferência salva deve impedir a abertura inicial.");
+            doc.getElementById("welcome-open").click();
+            assert(doc.getElementById("welcome-skip").checked, "A preferência salva deve aparecer ao reabrir.");
+
+            open.click();
+            skip.checked = true;
+            failWrites = true;
+            close.click();
+            assert(dialog.open && !document.getElementById("welcome-status").hidden && skip.disabled,
+              "Falha ao salvar deve ser informada antes de continuar.");
+            close.click();
+            assert(!dialog.open, "Deve ser possível continuar mesmo sem armazenamento.");
+            result.textContent = "PASS";
+          } catch (error) {
+            result.textContent = `FAIL: ${error.message}`;
+            console.error(error);
+          }
+        });
+        document.body.append(frame);
+      } catch (error) {
+        result.textContent = `FAIL: ${error.message}`;
+        console.error(error);
+      }
+    }
+  </script>
+</body>
+</html>

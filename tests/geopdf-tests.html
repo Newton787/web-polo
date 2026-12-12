@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>POLO GeoPDF tests</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"
+    integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
+    integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+</head>
+<body>
+  <output id="result">RUNNING</output>
+  <script type="module">
+    import { createGeoPdf, initGeoPdfExport } from "../assets/js/geopdf.js?v=4";
+
+    const result = document.getElementById("result");
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    try {
+      const map = document.createElement("canvas");
+      map.width = 400;
+      map.height = 300;
+      map.getContext("2d").fillRect(0, 0, 400, 300);
+      const footer = document.createElement("canvas");
+      footer.width = 400;
+      footer.height = 80;
+      const bytes = await createGeoPdf(PDFLib, map, footer, { lat: 5, lng: -75 }, { lat: -20, lng: -45 });
+      const pdf = await PDFLib.PDFDocument.load(bytes);
+      const page = pdf.getPages()[0];
+      const context = pdf.context;
+      const name = PDFLib.PDFName.of;
+      const viewport = context.lookup(context.lookup(page.node.get(name("VP"))).get(0));
+      const measure = context.lookup(viewport.get(name("Measure")));
+      const gcs = context.lookup(measure.get(name("GCS")));
+      const values = (dict, key) => context.lookup(dict.get(name(key))).asArray().map((number) => number.asNumber());
+      assert(JSON.stringify(values(viewport, "BBox")) === JSON.stringify([0, 80, 400, 380]),
+        "Somente a área do mapa deve ser georreferenciada.");
+      assert(JSON.stringify(values(measure, "GPTS")) === JSON.stringify([5, -75, -20, -75, -20, -45, 5, -45]) &&
+        JSON.stringify(values(measure, "LPTS")) === JSON.stringify([0, 1, 0, 0, 1, 0, 1, 1]) &&
+        gcs.get(name("EPSG")).asNumber() === 3857,
+      "Os pontos e a projeção devem corresponder à área do mapa.");
+
+      const fixture = document.createElement("div");
+      fixture.innerHTML = `
+        <div id="map" style="position: relative; overflow: hidden; background: black; width: 305px; height: 336px">
+          <div class="leaflet-pane" style="position: absolute; transform: translate(120px, 80px)">
+            <svg style="position: absolute; left: 0; top: 0; transform: translate(-30px, -30px)"
+              width="365" height="396" viewBox="-30 -30 365 396">
+              <rect x="50" y="60" width="20" height="20" fill="red"></rect>
+            </svg>
+          </div>
+        </div>
+        <button id="export"></button><output id="status"></output>
+        <div id="mode-fires"></div><div id="mode-thermal"></div><div id="mode-anomaly"></div>
+        <div id="fires-status"></div><div id="thermal-status"></div><div id="load-status"></div>
+        <div id="layers-list">
+          <div class="layer-card"><span class="layer-card-title">MODIS Aqua</span><button class="layer-visibility" aria-pressed="true"></button><p class="layer-daily-status">Data NASA no centro: 02/02/2025 (UTC). Cobertura estimada por pixels; outras áreas podem ter lacunas.</p></div>
+          <div class="layer-card"><span class="layer-card-title">VIIRS oculto</span><button class="layer-visibility" aria-pressed="false"></button><p class="layer-daily-status">Data NASA no centro: 03/02/2025 (UTC).</p></div>
+        </div><div id="territorial-map-legends" hidden></div>
+        <div id="layer-map-legend"></div><div id="goes-map-clock" hidden></div><div id="map-place"></div>`;
+      document.body.append(fixture);
+      const container = fixture.querySelector("#map");
+      const button = fixture.querySelector("#export");
+      const status = fixture.querySelector("#status");
+      const attribution = document.createElement("div");
+      const fakeMap = {
+        getContainer: () => container,
+        getSize: () => ({ x: 305, y: 336 }),
+        containerPointToLatLng: ([x, y]) => ({ lat: 5 - y / 10, lng: -75 + x / 10 }),
+        attributionControl: { getContainer: () => attribution },
+        on() {}, off() {},
+      };
+      let cloneWidth = 305;
+      let captured;
+      const originalHtml2canvas = window.html2canvas;
+      window.html2canvas = async (element, options) => {
+        assert(element === container && options.width === 305 && options.height === 336 &&
+          options.windowWidth === document.documentElement.clientWidth,
+        "A captura móvel deve preservar a dimensão do mapa e a largura útil da página.");
+        captured = await originalHtml2canvas(element, {
+          ...options, logging: false,
+          onclone: (doc) => {
+            doc.getElementById("map").style.width = `${cloneWidth}px`;
+            options.onclone(doc);
+          },
+        });
+        return captured;
+      };
+      const originalClick = HTMLAnchorElement.prototype.click;
+      const originalFillText = CanvasRenderingContext2D.prototype.fillText;
+      const footerText = [];
+      CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+        footerText.push(text);
+        return originalFillText.call(this, text, ...args);
+      };
+      HTMLAnchorElement.prototype.click = () => {};
+      initGeoPdfExport(fakeMap, button, status);
+      const exportMap = async () => {
+        button.click();
+        const deadline = Date.now() + 5000;
+        while (button.disabled && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+        assert(!button.disabled, "A exportação não terminou.");
+      };
+      try {
+        await exportMap();
+        assert(status.textContent.startsWith("PDF gerado."), "A exportação móvel deve gerar o PDF.");
+        assert(footerText.join(" ").includes("MODIS Aqua: Data NASA no centro: 02/02/2025") &&
+          !footerText.join(" ").includes("VIIRS oculto: Data NASA no centro:"),
+        "O rodapé deve incluir a data NASA das imagens visíveis, sem atribuir data às ocultas.");
+        const redAt = (x, y) => {
+          const pixel = captured.getContext("2d").getImageData(x, y, 1, 1).data;
+          return pixel[0] > 200 && pixel[1] < 20 && pixel[2] < 20;
+        };
+        assert(redAt(180, 150) && !redAt(120, 90),
+          "O vetor deve manter a posição original sobre o mapa após a captura.");
+        container.querySelector(".leaflet-pane").style.transform = "translate(-25px, -20px)";
+        await exportMap();
+        assert(status.textContent.startsWith("PDF gerado.") && redAt(35, 50) && !redAt(180, 150),
+          "A posição do vetor deve acompanhar o deslocamento do mapa.");
+        cloneWidth = 320;
+        await exportMap();
+        assert(status.textContent.includes("O tamanho do mapa mudou durante a captura."),
+          "Uma captura com dimensão alterada deve ser recusada.");
+      } finally {
+        HTMLAnchorElement.prototype.click = originalClick;
+        CanvasRenderingContext2D.prototype.fillText = originalFillText;
+        window.html2canvas = originalHtml2canvas;
+        fixture.remove();
+      }
+      result.textContent = "PASS";
+    } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>
