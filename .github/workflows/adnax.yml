@@ -1,4 +1,4 @@
-name: Atualizar anomalia diária
+name: ADNAX
 
 on:
   workflow_dispatch:

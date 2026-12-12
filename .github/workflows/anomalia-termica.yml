@@ -35,9 +35,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          run_id="$(gh run list --workflow anomalia-diaria.yml --branch "$GITHUB_REF_NAME" --status success --limit 50 --json databaseId,headSha --jq ".[] | select(.headSha == \"$GITHUB_SHA\") | .databaseId" | head -n 1)"
+          run_id="$(gh run list --workflow adnax.yml --branch "$GITHUB_REF_NAME" --status success --limit 50 --json databaseId,headSha --jq ".[] | select(.headSha == \"$GITHUB_SHA\") | .databaseId" | head -n 1)"
           if [[ -z "$run_id" ]]; then
-            echo "Não há publicação completa bem-sucedida para esta versão. Execute primeiro o workflow Atualizar anomalia diária." >&2
+            echo "Não há publicação completa bem-sucedida para esta versão. Execute primeiro o workflow ADNAX." >&2
             exit 1
           fi
           mkdir -p data/cache/site-artifact _site

@@ -335,7 +335,7 @@ do mapa sem interceptar interações; a marca não é exibida no celular.
   pode conectar focos distantes por caminhos sucessivos.
 - A atualização térmica é programada a cada 10 minutos em
   `.github/workflows/anomalia-termica.yml`. Ela reutiliza o artefato Pages da
-  última execução bem-sucedida de `.github/workflows/anomalia-diaria.yml` para
+  última execução bem-sucedida de `.github/workflows/adnax.yml` para
   o mesmo commit e substitui apenas o produto térmico. Após publicar uma nova
   versão do código, execute primeiro o workflow diário; sem seu artefato
   disponível, a atualização térmica falha explicitamente. Agendamentos do
